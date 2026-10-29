@@ -392,7 +392,7 @@ export default function NdayMoveChart({ prices, period, ticker, dataQuality }: P
         period: { start: prices[range.start].time, end: prices[range.end].time },
         settingsId: `direction=${condition.direction};n=${condition.lookback};p=${condition.threshold}${condition.unit};trigger=${condition.trigger};H=${horizon};overlapExcluded=${deferred.excludeOverlap};q=${deferred.drawdownPct}`,
         sample: { count: distribution.counts.complete, unit: "完了イベント", dependence: "同じ相場局面の集中や観測窓の依存が残り、独立件数ではありません" },
-        comparison: "同一分析期間内の全営業日を起点とする無条件分布",
+        comparison: "同一分析期間内で条件を計算でき、H日先まで観測できる全起点の無条件分布",
         limitations: ["期間末尾でH日観測できない事例は、H日後の分布から除外しています。", "条件を見ながら選び直す探索の影響を含みます。①の表示から時系列分離検証や前向きの有効性は判断できません。"],
       }} />}
 
