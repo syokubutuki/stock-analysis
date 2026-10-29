@@ -384,6 +384,7 @@ export default function AnalysisPage() {
             </p>
           </div>
           <div className="shrink-0 flex items-center flex-wrap gap-2">
+            <Link href="/decision" className="text-sm text-blue-700 underline underline-offset-2">判断の入口</Link>
             <Link
               href="/guide"
               className="text-sm text-blue-600 hover:text-blue-700 border border-blue-200 rounded-lg px-3 py-1.5 hover:bg-blue-50"
