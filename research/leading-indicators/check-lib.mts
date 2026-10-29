@@ -5,7 +5,7 @@ const load = (t: string) => readFileSync(D + t.replace(/[\^=]/g, "_") + ".csv", 
 const jp = load(process.argv[2] ?? "8306.T");
 const T = buildJpTargets(jp);
 const feats = LEAD_CANDIDATES.map(c => ({ ticker: c.ticker, ...alignFeature(T.times, load(c.ticker), c.kind) }));
-let t0 = Date.now();
+const t0 = Date.now();
 const R = scanLeads({ targets: T, features: feats, nNull: 300 });
 console.log("scan ms", Date.now() - t0, "days", R.nDays, R.firstTime, R.lastTime, "nTests", R.nTests, "sig", R.nFamilySig, "q95", R.nullQ95);
 for (const h of ["gap", "id", "oo", "f5"]) {
