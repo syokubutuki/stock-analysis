@@ -12,8 +12,7 @@ const stock: StockData = {
 };
 const context: DecisionContext = { version: 1, ticker: "7203.T", market: "JP", asOf: "2026-10-09", historicalRange: "10y", horizon: 10, thesisStart: "2026-10-05" };
 function good(snapshot: DecisionSnapshot) {
-  assert.equal(snapshot.ok, true);
-  if (!snapshot.ok) throw new Error(snapshot.error);
+  if (!snapshot.ok) assert.fail(snapshot.error);
   return snapshot;
 }
 function validation(query: string) { return parseDecisionContext(new URLSearchParams(query), now); }
