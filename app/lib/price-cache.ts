@@ -37,7 +37,8 @@ export interface CachedPrices {
 function isFresh(v: CachedPrices | undefined, maxAgeMs: number, now: number): boolean {
   if (!v || !(v.prices?.length > 0)) return false;
   if (v.sanitizerVersion !== SANITIZER_VERSION) return false;
-  return now - v.fetchedAt <= maxAgeMs;
+  const age = now - v.fetchedAt;
+  return Number.isFinite(maxAgeMs) && maxAgeMs >= 0 && Number.isFinite(age) && age >= 0 && age <= maxAgeMs;
 }
 
 // 既定TTL: 8時間(日足は1日1回更新。場中に何度開いても最大数回の再取得で収まる)。
