@@ -1,6 +1,6 @@
 # 判断支援計画・監督進行記録
 
-最終更新: 2026-10-29 (Asia/Tokyo)。管理者: 親監督のみ。
+最終更新: 2026-10-30 (Asia/Tokyo)。管理者: 親監督のみ。
 
 ## 目的・実行条件
 
@@ -18,15 +18,15 @@
 
 | ID | 状態 | 担当モデル・agent ID | worktree / branch | 基点 | 完成コミット | 受け入れ・統合・未解決 |
 |---|---|---|---|---|---|---|
-| S01 | 実行中 | gpt-6.1-sol xhigh / /root/s01 | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b3e4f6d56046641ecc9efb22ef8a3cebde | — | 契約案を監督確認後に実装。独立Astraレビューを後続の前に実施 |
-| S02 | 未着手 | sol xhigh | 未割当 | S01受入れ後 | — | S01依存 |
+| S01 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s01、独立gpt-6-astra xhigh / /root/s01_review | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b、検証前提55bb6f9 | d37c96defb84e01b2e60024c866c9a0de5a96386（本体cb3a903） | 336tests/lint/build・desktop/narrow・独立70境界ケース/実動完了。P3文言をd37c96dで解消し監督diff確認。機能の統合はR01 |
+| S02 | 実行中 | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d | — | S01受入れ済み、統計契約案を監督確認して実装 |
 | S03 | 未着手 | sol xhigh | 未割当 | S02受入れ後 | — | S02依存 |
 | S04 | 未着手 | sol xhigh | 未割当 | S03受入れ後 | — | S03依存 |
 | R01 | 未着手 | astra xhigh | 独立レビュー専用 | S04完成後 | — | 監督がS01〜S04を統合 |
 | S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
-| S07 | 未着手 | sol xhigh | 未割当 | S01受入れ後 | — | S02/S08と並行可能 |
-| S08 | 未着手 | sol xhigh | 未割当 | S01受入れ後 | — | S02/S07と並行可能 |
+| S07 | 実行中 | gpt-6.1-sol xhigh / /root/s07_resume | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d | — | 共通入口編集禁止。長期資金の単位/順序/確率契約を監督確認 |
+| S08 | 実行中 | gpt-6.1-sol xhigh / /root/s08_resume | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d | — | 共通入口編集禁止。EPS/配当/希薄化/逆算契約を監督確認 |
 | S09 | 未着手 | sol xhigh | 未割当 | S08受入れ後 | — | 外部データ権限を調査、ライブ未取得を区別 |
 | S10 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 時点構成・終端データ権限を調査 |
 | R02 | 未着手 | astra xhigh | 独立レビュー専用 | 最終統合候補 | — | S06→S07→S09(S08含む)→S10統合、最終候補レビュー・必須検証 |
@@ -34,18 +34,28 @@
 ## 検証・資源
 
 - 各worktreeの.next、サーバーポートを分離。S01=3211。統合確認=3210を予定。
-- ブラウザ操作権: /root/s01へ専有割当済み。他担当は取得を申請してから実施。
+- ブラウザ操作権: 独立レビューが返却し3291終了。現在S02へ割当済み、S07/S08は監督へ要求してから。S01のdevは3211/session41446（終了未確認）、担当外サーバー操作禁止。
 - verifyスキル読了。実ブラウザでdesktop/narrow、適用する読込・空・エラー・resize・cleanup・zoom/pan・品質表示を確認。
 - 必須コマンドはlint/test/build。担当の完成コミットの証跡を点検し、統合で変更した最終状態で再実行。
 - S01共通契約、S05保存仕様、R01、R02は実装担当以外のAstraによるレビューを受ける。
-- S01独立レビュー担当: /root/s01_review、gpt-6-astra/xhigh（forkなし）。専用worktree=C:/Users/hikar/.codex/worktrees/dv-review-s01/stock-analysis、基点e62d24b、予定port3291。現在は契約・現行コードの事前点検、正式な完成コミットレビューは後で指示。レビュー担当に統合書込権なし。
+- S01独立レビュー担当: /root/s01_review、gpt-6-astra/xhigh（forkなし）。専用worktree=C:/Users/hikar/.codex/worktrees/dv-review-s01/stock-analysis、HEAD=cb3a903、port3291。事前点検完了、正式な完成コミットレビューを実行中。レビュー担当に統合書込権なし。
+- 正式レビュー開始: レビューworktreeを監督がcb3a903へdetached checkout、clean確認、npm ci完了。差分55bb6f9..cb3a903を指定してfollowup_task。結果S01.md/契約/コード/テスト/実画面を確認し、後続S02/S07/S08開始前のgateとする。
 - 独立事前点検は完了（新コード承認ではない）。P1: 配信日付の市場timezone保証なし、未来行不変は修復済み入力固定後の後段だけ。P2: stale取得の時刻不明、NdayMove遡及売買の検証段階、CrossSectionalEdgeのt値/銘柄数/廃止効果の説明を限定。全指摘をS01担当へ伝達。
 
 ## 次の作業
 
-1. 利用上限でerroredとなった既存S01実装担当と独立事前レビュー担当へfollowup_taskで再開指示済み。S01契約は承認済み、未コミット実装を保持して契約書・テスト・実動確認・完成コミットへ進める。
-2. S01最終コミットを独立レビューし、必要な修正後にS02/S07/S08を割り当てる。
-3. 監督は待機中に残工程の依頼と既存データ取得/保存基盤を確認する。
+1. S01受入れ最終d37c96dから準備済みのS02/S07/S08にsol/xhigh担当を再割当する。2026-10-30照合では旧担当は生存していない。S02のuniverse-fetch.ts未コミット変更を保持する。
+2. 各統計契約案を確認し実装・検証を進める。ブラウザ操作は1担当ずつ、専用portを使用。
+3. 本線S02完了後S03へ、S08完了後S09へ。受入れ前に実コミット・結果・完成条件を照合。
+
+### 次工程worktreeの準備（まだ担当未起動）
+
+S01候補cb3a903から作成し、正式レビュー後の文言修正d37c96dに全3worktreeを進め、各専用branchとclean状態を確認済み。
+
+- dv-s02-population: operationId=2556cbd1-e97c-42ae-99b9-449342fcc602、予定branch codex/dv-s02-population、port3212。
+- dv-s07-planning: operationId=bcd25e56-3f97-4d6c-a0d1-5f05982d2748、予定branch codex/dv-s07-planning、port3217。
+- dv-s08-valuation: operationId=73dd7c72-a395-4adc-871b-51e36ba431c7、予定branch codex/dv-s08-valuation、port3218。
+- 独立レビュー進捗: 70独立境界ケース成功、実API/URL/390px確認成功、現時点gate blockerなし。Ndayの設定変更・取得切替を追加点検中。最終受入れはまだ。
 
 ## 監督確認・後続への注意
 
@@ -69,7 +79,25 @@
 
 - /root/s01 と /root/s01_review がusage limitでerroredになった。利用者の『続けて』に基づき同じ担当へ再開指示（モデル配分は維持）。
 - 再開時get_usage_limitsではordinaryUsageAllowed=true。両担当の再開成功、S01作業継続、独立事前レビューの報告受領。
-- S01 HEAD=e62d24b、完成コミットなし。未コミット: CrossSectionalEdgeChart/NdayMoveChart/app/page の変更、DecisionWorkspace/EvidenceSummary/decision-context/analysis-evidence/app/decision の追加。契約書・テスト・results/S01.mdは未作成であり、受入れ済みにはしない。
+- S01最終検証: 55bb6f9をff取込済み。336 tests pass、full lint 0 errors/既存268 warnings。初回buildのanalysis-evidence rows型推論エラーを修正して最終build成功。
+- S01実データdesktopスクリーンショットを監督確認。7203.T API200、2440取得行、asOf2026-10-09に2427行・終値2910.5、H10/k4/残り6、休場22行除去開示。担当からURL apply/reload/back・390px横溢れなし・pageerror/console error0を報告。空/エラー等の制御状態確認は進行中。現段階の数値は検証観測であり、機能の最終受入れではない。
+- S01完成HEAD=cb3a903073cdc1a21589c287a4a6aa40173748c0、clean。契約書・新規13テスト・results/S01.mdを含む。正式独立レビュー前のため受入れ済みにはしない。
 - 元の研究データ・mainは変更なし。統合ブランチのコード統合もまだ無し。再開時は未コミット成果を削除せず同じworktreeで継続する。
 
+### 2回目の利用上限後の再開
+
+- 正式レビュー開始直後に/root/s01_reviewがusage limitでerrored。利用者の『続けて』で同じ担当を再開（ordinaryUsageAllowed=trueを確認）。S01実装者は完了状態で再起動不要。
+- レビューworktreeはcb3a903/cleanを再確認、writable rootsにも追加済み。ブラウザ専有権port3291を再割当。
+- 目標管理の表示はusageLimitedのまま（ツールに解除手段なし）。ユーザーの再開指示に従って作業中、目標は未完了。
+
 ASTRA-SUPERVISOR.mdと本記録を読み、get_goal、Gitの各HEADとstatus、collaboration.list_agentsを照合する。既存worktree・生存担当を再利用し、受入れ済み工程や文書引継ぎを繰り返さない。各担当のresults/<ID>.mdと実コミットを根拠に状態を更新する。
+
+### 2026-10-30 再開チェックポイント
+
+- 利用者の『続けて』に基づき再開。子エージェント生存数0を確認したため既存worktreeを再利用して担当だけ再起動する。usage APIはordinaryUsageAllowed=true。目標のusageLimited表示は未解除のままで未完了。
+- S01 d37c96dは受け入れ済みで再実装しない。独立レビューは完了済み（上の途中経過の記載は当時の履歴）。原本results/S01-review.mdを参照。
+- S02/S07/S08のHEADはいずれもd37c96d。S02にはuniverse-fetch.tsの途中変更あり、S07/S08はclean。完成コミットはまだない。
+- S02の統計契約を承認済み: 5本騰落率、20対数リターンの標本SD×sqrt252、60終値最高値からの下落率。同日一致・自己除外、midrank百分位（n<2はnull）、現在同値でない定数分布は0/100。asOfで切り出し、識別子にはcontext/indicator/cohort/thresholdを含める。L1/L2/networkの品質保持とTTLを検証する。
+- S07契約承認条件: 月初入金→配分変更→運用→費用→月末支出→実質換算。現在購買力の月初入金はI_(m-1)、月末支出はI_mで名目換算する。足りない支出は借金にせず、不足履歴を終端残高と別に残す。同じ乱数・期間で代案比較、率/費用/極端値を検査する。
+- S08契約承認条件: 正利益一般事業会社、EPS経路と純利益/株式数経路を分離、年末配当は現金保持・再投資なし、終端総資産CAGR（IRRではない）。成長率の探索範囲[-90%,100%]とPER範囲[0,100]を開示し範囲外を全域の解なしと混同しない。通貨/分割基準/会計期間の一致と有限数検査を必須にする。
+- 再開時ブラウザ専有権はS02（port3212）。S07=3217、S08=3218は使用前に監督へ要求する。
