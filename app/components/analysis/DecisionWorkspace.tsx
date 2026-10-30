@@ -164,6 +164,7 @@ export default function DecisionWorkspace() {
         </section>}
 
         <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm sm:p-6">
+          {context && <Link className="mb-4 inline-block text-blue-700 underline" href={decisionHref(context, "/decision/population")}>同銘柄の過去・同時点の銘柄群で現在地を比べる</Link>}
           <h2 className="font-semibold">使える既存分析へ</h2>
           <p className="mt-2 text-xs leading-6 text-slate-600">既存の詳細分析は銘柄だけを引き継ぎます。判断日や仮説起点は連動しないため、移動先で分析期間を指定してください。</p>
           <Link className="mt-3 inline-block text-blue-700 underline" href={`/?ticker=${encodeURIComponent(context?.ticker ?? "7203.T")}&panel=cond-nday-move`}>値動き条件別の将来分布・売買検証を開く</Link>
