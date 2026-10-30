@@ -1,6 +1,6 @@
 # 判断支援計画・監督進行記録
 
-最終更新: 2026-10-30 (Asia/Tokyo)。管理者: 親監督のみ。
+最終更新: 2026-10-31 (Asia/Tokyo)。管理者: 親監督のみ。
 
 ## 目的・実行条件
 
@@ -19,8 +19,8 @@
 | ID | 状態 | 担当モデル・agent ID | worktree / branch | 基点 | 完成コミット | 受け入れ・統合・未解決 |
 |---|---|---|---|---|---|---|
 | S01 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s01、独立gpt-6-astra xhigh / /root/s01_review | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b、検証前提55bb6f9 | d37c96defb84e01b2e60024c866c9a0de5a96386（本体cb3a903） | 336tests/lint/build・desktop/narrow・独立70境界ケース/実動完了。P3文言をd37c96dで解消し監督diff確認。機能の統合はR01 |
-| S02 | 実行中 | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d | — | S01受入れ済み、統計契約案を監督確認して実装 |
-| S03 | 未着手 | sol xhigh | 未割当 | S02受入れ後 | — | S02依存 |
+| S02 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d→da29b88 | 92e91de128aaa3aa4a1d9e8c0654ca34d593fc43（取得基盤e6b3929） | lint0errors/347tests/build成功、8制御/実配信desktop/narrow。監督13独立検算成功、画像確認。R01正式レビュー・P3目盛り改善待ち |
+| S03 | 実行中（割当前準備） | sol xhigh | dv-s03-pathsを準備中 | 92e91de | — | S02を継承、契約承認後実装 |
 | S04 | 未着手 | sol xhigh | 未割当 | S03受入れ後 | — | S03依存 |
 | R01 | 未着手 | astra xhigh | 独立レビュー専用 | S04完成後 | — | 監督がS01〜S04を統合 |
 | S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
@@ -38,7 +38,7 @@
 - verifyスキル読了。実ブラウザでdesktop/narrow、適用する読込・空・エラー・resize・cleanup・zoom/pan・品質表示を確認。
 - 必須コマンドはlint/test/build。担当の完成コミットの証跡を点検し、統合で変更した最終状態で再実行。
 - S01共通契約、S05保存仕様、R01、R02は実装担当以外のAstraによるレビューを受ける。
-- S01独立レビュー担当: /root/s01_review、gpt-6-astra/xhigh（forkなし）。専用worktree=C:/Users/hikar/.codex/worktrees/dv-review-s01/stock-analysis、HEAD=cb3a903、port3291。事前点検完了、正式な完成コミットレビューを実行中。レビュー担当に統合書込権なし。
+- S01独立レビュー担当: /root/s01_review、gpt-6-astra/xhigh（forkなし）。専用worktree=C:/Users/hikar/.codex/worktrees/dv-review-s01/stock-analysis、HEAD=cb3a903、port3291。正式レビュー完了、P0〜P2阻害なし・P3文言修正済み。レビュー担当に統合書込権なし。
 - 正式レビュー開始: レビューworktreeを監督がcb3a903へdetached checkout、clean確認、npm ci完了。差分55bb6f9..cb3a903を指定してfollowup_task。結果S01.md/契約/コード/テスト/実画面を確認し、後続S02/S07/S08開始前のgateとする。
 - 独立事前点検は完了（新コード承認ではない）。P1: 配信日付の市場timezone保証なし、未来行不変は修復済み入力固定後の後段だけ。P2: stale取得の時刻不明、NdayMove遡及売買の検証段階、CrossSectionalEdgeのt値/銘柄数/廃止効果の説明を限定。全指摘をS01担当へ伝達。
 
@@ -48,14 +48,14 @@
 2. 各統計契約案を確認し実装・検証を進める。ブラウザ操作は1担当ずつ、専用portを使用。
 3. 本線S02完了後S03へ、S08完了後S09へ。受入れ前に実コミット・結果・完成条件を照合。
 
-### 次工程worktreeの準備（まだ担当未起動）
+### 次工程worktreeの準備（2026-10-29の履歴、再開時に担当割当済み）
 
 S01候補cb3a903から作成し、正式レビュー後の文言修正d37c96dに全3worktreeを進め、各専用branchとclean状態を確認済み。
 
 - dv-s02-population: operationId=2556cbd1-e97c-42ae-99b9-449342fcc602、予定branch codex/dv-s02-population、port3212。
 - dv-s07-planning: operationId=bcd25e56-3f97-4d6c-a0d1-5f05982d2748、予定branch codex/dv-s07-planning、port3217。
 - dv-s08-valuation: operationId=73dd7c72-a395-4adc-871b-51e36ba431c7、予定branch codex/dv-s08-valuation、port3218。
-- 独立レビュー進捗: 70独立境界ケース成功、実API/URL/390px確認成功、現時点gate blockerなし。Ndayの設定変更・取得切替を追加点検中。最終受入れはまだ。
+- 独立レビュー進捗: 70独立境界ケース成功、実API/URL/390px確認成功、現時点gate blockerなし。Ndayの設定変更・取得切替も追加点検済み。最終受入れd37c96dは工程表とS01-review.md参照。
 
 ## 監督確認・後続への注意
 
@@ -101,3 +101,13 @@ ASTRA-SUPERVISOR.mdと本記録を読み、get_goal、Gitの各HEADとstatus、c
 - S07契約承認条件: 月初入金→配分変更→運用→費用→月末支出→実質換算。現在購買力の月初入金はI_(m-1)、月末支出はI_mで名目換算する。足りない支出は借金にせず、不足履歴を終端残高と別に残す。同じ乱数・期間で代案比較、率/費用/極端値を検査する。
 - S08契約承認条件: 正利益一般事業会社、EPS経路と純利益/株式数経路を分離、年末配当は現金保持・再投資なし、終端総資産CAGR（IRRではない）。成長率の探索範囲[-90%,100%]とPER範囲[0,100]を開示し範囲外を全域の解なしと混同しない。通貨/分割基準/会計期間の一致と有限数検査を必須にする。
 - 再開時ブラウザ専有権はS02（port3212）。S07=3217、S08=3218は使用前に監督へ要求する。
+
+- 2026-10-30追加調査: SECの認証不要公開APIを1件実取得しHTTP200を確認。S09は契約なしでも米国開示の接続候補がある。日本株と過去構成の権限・被覆は別。詳細results/data-preflight.md。
+- S07: 月初入金換算I_(m-1)に加え、月次不足合計が名目/実質とも1マイクロ円以下の場合だけ不足集計0とする丸め契約を承認。実払額・残高は変更しない。S08: publishedAt:nullを保持し、観測値は明示ISO knowledgeCutoffとinstant比較、日時不明は適用不可とする専用契約追加を承認。
+
+### 2026-10-31 利用上限後の再開とS02受入れ
+
+- S02/S07/S08担当のusage limit中断を確認、ordinaryUsageAllowed=trueの回復後に同じ担当をfollowupで再開。二重起動なし。
+- S01テスト型のみの共通補正da29b889bfcb03b8f1a760f6e65b82c81f38275cを監督が保存。11関連テスト・raw TypeScript検査成功、各枝ff取込済み。S01機能契約・数値・画面は変更なし。
+- S02完成92e91de/cleanを照合、13独立解析値/同日自己除外/未来行不変検算が成功。検算スクリプトは原本tmp-review/s02-supervisor-independent.mjs。必須checksと画面証跡はS02結果文書参照。P0〜P2阻害なしとしてS03へ引渡し。正式独立レビューはR01。
+- S02 browser/server3212終了確認、現在のブラウザ専有権はS07（3217）、次はS08（3218）。S07は354tests/lint/build済みで画面検証中。S08は354tests/lint済み、buildと画面確認を継続。
