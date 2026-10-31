@@ -28,7 +28,7 @@ test("ユニバース取得: L1/L2/network品質保持、TTL境界・失効・�
   let clock = 1000000;
   t.mock.method(Date, "now", () => clock);
   const prices = [{ time: "2026-10-01", open: 100, close: 100, high: 101, low: 99, volume: 100 }];
-  const dataQuality = { repaired: [], suspects: [], removedClosedDays: [{ time: "2026-01-01", close: 100 }] };
+  const dataQuality = { repaired: [], suspects: [], removedClosedDays: [{ time: "2026-01-01", close: 100, reason: "固定テストの休場日" }] };
   const records = new Map<string, CachedPrices>();
   const original = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
   Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeDatabase(records) });
