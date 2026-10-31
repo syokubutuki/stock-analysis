@@ -28,3 +28,7 @@
 - [個人向け規約](https://jpx-jquants.com/ja/termsofservice?lang=ja)の私的利用権限を第三者向け表示権限へ拡張解釈しない。
 - EDINETは[公式](https://disclosure2.edinet-fsa.go.jp/WEEK0010.aspx)と[開発者資料](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/WZEK0110.html)を確認済み。v2は登録・キーが必要。
 - 契約/権限がない取得は未接続として残し、CSV/JSONのクライアント内検証・取込と固定フィクスチャを完成させる。サンプルを実接続の証拠にしない。
+
+## 追加の実取得と時点注意（2026-10-31）
+
+SEC submissions/CIK0000320193.jsonもHTTP200。Apple/AAPL/SIC3571、2025年10-K accession0000320193-25-000079、filed2025-10-31、acceptanceDateTime2025-10-31T10:01:26Z、reportDate2025-09-27。2023年10-Kはfiled2023-11-03に対しaccepted2023-11-02T22:08:27Z。受付時刻と実際の公開時刻を同一視しない。公式アクセス指針は一部の夕刻受付を翌営業日に配信すると説明する。公表日しか保証できないならpublishedAtは不明のまま、保守的な利用可能日とその根拠を別属性で保持する設計をS09で検討する。正確な時刻を捏造してS08の知識時点ゲートを通さない。

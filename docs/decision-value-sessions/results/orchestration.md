@@ -20,12 +20,12 @@
 |---|---|---|---|---|---|---|
 | S01 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s01、独立gpt-6-astra xhigh / /root/s01_review | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b、検証前提55bb6f9 | d37c96defb84e01b2e60024c866c9a0de5a96386（本体cb3a903） | 336tests/lint/build・desktop/narrow・独立70境界ケース/実動完了。P3文言をd37c96dで解消し監督diff確認。機能の統合はR01 |
 | S02 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d→da29b88 | 92e91de128aaa3aa4a1d9e8c0654ca34d593fc43（取得基盤e6b3929） | lint0errors/347tests/build成功、8制御/実配信desktop/narrow。監督13独立検算成功、画像確認。R01正式レビュー・P3目盛り改善待ち |
-| S03 | 実行中（割当前準備） | sol xhigh | dv-s03-pathsを準備中 | 92e91de | — | S02を継承、契約承認後実装 |
+| S03 | 実行中 | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de | — | S02を継承、統計契約案を監督確認して実装 |
 | S04 | 未着手 | sol xhigh | 未割当 | S03受入れ後 | — | S03依存 |
 | R01 | 未着手 | astra xhigh | 独立レビュー専用 | S04完成後 | — | 監督がS01〜S04を統合 |
 | S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
-| S07 | 実行中 | gpt-6.1-sol xhigh / /root/s07_resume | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d | — | 共通入口編集禁止。長期資金の単位/順序/確率契約を監督確認 |
+| S07 | 修正中（独立指摘、実装修正未着手） | gpt-6.1-sol xhigh / /root/s07_resume、独立gpt-6-astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | c5e3957983dff1e7d60bfc4681c96e501c88832f | 必須checks/画面検証済み、独立レビュー中。共通入口はR02 |
 | S08 | 実行中 | gpt-6.1-sol xhigh / /root/s08_resume | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d | — | 共通入口編集禁止。EPS/配当/希薄化/逆算契約を監督確認 |
 | S09 | 未着手 | sol xhigh | 未割当 | S08受入れ後 | — | 外部データ権限を調査、ライブ未取得を区別 |
 | S10 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 時点構成・終端データ権限を調査 |
@@ -111,3 +111,16 @@ ASTRA-SUPERVISOR.mdと本記録を読み、get_goal、Gitの各HEADとstatus、c
 - S01テスト型のみの共通補正da29b889bfcb03b8f1a760f6e65b82c81f38275cを監督が保存。11関連テスト・raw TypeScript検査成功、各枝ff取込済み。S01機能契約・数値・画面は変更なし。
 - S02完成92e91de/cleanを照合、13独立解析値/同日自己除外/未来行不変検算が成功。検算スクリプトは原本tmp-review/s02-supervisor-independent.mjs。必須checksと画面証跡はS02結果文書参照。P0〜P2阻害なしとしてS03へ引渡し。正式独立レビューはR01。
 - S02 browser/server3212終了確認、現在のブラウザ専有権はS07（3217）、次はS08（3218）。S07は354tests/lint/build済みで画面検証中。S08は354tests/lint済み、buildと画面確認を継続。
+
+- S03専用worktree作成完了(operation6eb6f0c2-0825-4461-bd58-8d344e267979)、branch codex/dv-s03-paths/HEAD92e91de/clean確認、/root/s03をSol xhighで割当。port3213、契約案を実装前に確認。
+- S07のブラウザ検証終了・server3217停止を担当確認。現在の専有権はS08（3218）。S07の完成コミットを受領後、別コンテキストAstraで計算と実画面の独立レビューを予定。
+
+- S07独立レビュー: /root/s07_review（Astra xhigh/forkなし）を起動。専用レビューworktree dv-review-s01をclean確認後c5e3957 detachedへ切替。差分da29b88..c5e3957、統合書込不可。port3291、ブラウザはS08返却後に割当。
+- S03統計契約承認: k0は5日騰落、k>0は起点からk日目の累積騰落、常に20日vol。差5pp/10pp・両条件の3事前定義条件、尺度固定/最適化なし。候補判断日は履歴内で現在より前、d-k起点と21終値必要、判断時点順に未来結果や完了可否を見ず非重複選択。完了/打切り、step別n、年別集中、終値先着と回復起点を明記。3連続事例block/固定seed500回の終端平均・損失割合CIは完了30件/10block以上のみで計算下限であって保証としない。k>=Hは期限到達/超過、起点不明は不可。詳細は担当結果に固定する。
+
+### 2026-10-31 追加再開・独立レビュー指摘
+
+- /root/s03、/root/s07_review、/root/s08_resumeが利用上限で停止した後、利用者の『続けて』とordinaryUsageAllowed=trueを確認し同じ担当へ再開指示。S03HEAD92e91deにはlib/graph/guide/route途中成果、S08HEADda29b88には実装/最終検証証跡が残る。削除・二重起動なし。
+- S07はc5e3957を未受入れ。独立AstraがP2候補を再現: 初期3000万円、現金100%、入金/費用0、cashReturn=inflation=1%、360月末に実質3000万円支出、代案変更0で理論上不足なしなのに名目誤差1.0654e-6円・実質7.90469e-7円を全経路不足に分類（600月なら実質1.2775e-6円）。固定1マイクロ円の許容だけでは通常長期金額の偽100%不足が残る。単純な閾値拡大ではなく安定した実質単位演算または精度不足を別表示する修正が必要。実装者への差戻しは最終指摘受領・空き枠確保後。
+- S07の別指摘: JSONでassumption.idが配列[base]のような型でもString(id)とSet参照比較で通過し、3前提が同じidとなる。typeof stringとenumの厳密検証が必要。独立担当へ残る指摘/再現とレビュー記録をまとめるよう指示済み。
+- 先にS08の最終成果コミットとブラウザ返却を優先。次にS07修正/独立再確認、S08独立レビュー、本線S03継続。S07が受入れ済みであるとは扱わない。
