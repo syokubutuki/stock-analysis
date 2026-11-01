@@ -11,7 +11,7 @@ const buttonStyle = "rounded border border-slate-300 bg-white px-3 py-2 text-sm 
 const yen = (v: number) => `${Math.round(v).toLocaleString("ja-JP")}円`;
 const ratio = (n: number, d: number) => `${(100 * n / d).toFixed(1)}% (${n}/${d}経路)`;
 function NumberField({ label, value, onChange, percent = false, step = "any" }: { label: string; value: number; onChange: (n: number) => void; percent?: boolean; step?: string }) {
-  return <label className="block min-w-0 text-xs text-slate-700">{label}<input className={inputStyle} type="number" step={step} value={Number.isFinite(value) ? Number((value * (percent ? 100 : 1)).toPrecision(12)) : ""} onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value) / (percent ? 100 : 1))} /></label>;
+  return <label className="block min-w-0 text-xs text-slate-700">{label}<input className={inputStyle} type="number" step={step} value={Number.isFinite(value) ? (percent ? Number((value * 100).toPrecision(15)) : value) : ""} onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value) / (percent ? 100 : 1))} /></label>;
 }
 function MoneyField({ label, value, onChange }: { label: string; value: PlanningMoney; onChange: (m: PlanningMoney) => void }) {
   return <div className="grid min-w-0 grid-cols-2 gap-2"><NumberField label={`${label}（円）`} value={value.amount} onChange={(amount) => onChange({ ...value, amount })} /><label className="block min-w-0 text-xs text-slate-700">{label}の区分<select className={inputStyle} value={value.basis} onChange={(e) => onChange({ ...value, basis: e.target.value as PlanningMoney["basis"] })}><option value="nominal">固定名目</option><option value="real">現在購買力の実質</option></select></label></div>;
@@ -20,6 +20,7 @@ export default function GoalPlanningWorkspace() {
   const [config, setConfig] = useState(defaultGoalPlanningConfig);
   const [report, setReport] = useState<PlanningReport | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [json, setJson] = useState(""), [notice, setNotice] = useState("");
   const [selected, setSelected] = useState("current-base");
   const worker = useRef<Worker | null>(null);
@@ -33,12 +34,14 @@ export default function GoalPlanningWorkspace() {
     setReport(null); setError(""); setNotice(""); setBusy(false);
     const errors = validateGoalPlanningConfig(config);
     if (errors.length) { setError(errors.join("\n")); return; }
+    setProgress({ completed: 0, total: config.paths * config.assumptions.length * 4 });
     setBusy(true);
     try {
       const task = new Worker(new URL("../../lib/goal-planning.worker.ts", import.meta.url));
       worker.current = task;
-      task.onmessage = (event: MessageEvent<{ ok: boolean; report?: PlanningReport; error?: string }>) => {
+      task.onmessage = (event: MessageEvent<{ ok?: boolean; report?: PlanningReport; error?: string; progress?: { completed: number; total: number } }>) => {
         if (worker.current !== task) return;
+        if (event.data.progress) { setProgress(event.data.progress); return; }
         setBusy(false);
         if (event.data.ok && event.data.report) { setReport(event.data.report); setSelected("current-base"); }
         else setError(event.data.error ?? "試算結果を読み取れませんでした。");
@@ -55,7 +58,7 @@ export default function GoalPlanningWorkspace() {
   };
   const exportJson = (download: boolean) => {
     try {
-      const content = exportGoalPlanningConfig(config); setJson(content); setError(""); setNotice("現在の入力設定をJSONへ出力しました。モデル版は goal-planning-v1 です。");
+      const content = exportGoalPlanningConfig(config); setJson(content); setError(""); setNotice(`現在の入力設定をJSONへ出力しました。モデル版は ${GOAL_PLANNING_VERSION} です。`);
       if (download) { const url = URL.createObjectURL(new Blob([content], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "goal-planning-v1.json"; a.click(); URL.revokeObjectURL(url); }
     } catch (e) { setError(e instanceof Error ? e.message : "出力できません。"); }
   };
@@ -79,11 +82,11 @@ export default function GoalPlanningWorkspace() {
       <div className="grid gap-4 lg:grid-cols-3">{config.assumptions.map((a) => <fieldset key={a.id} className="space-y-3 rounded border border-slate-200 bg-white p-3"><legend className="px-1 font-medium">{PLANNING_ASSUMPTION_LABELS[a.id]}</legend>{([['stockReturn', '株式の期待収益率'], ['stockVolatility', '株式の年率ボラσ'], ['cashReturn', '現金収益率'], ['inflation', 'インフレ率']] as const).map(([key, label]) => <NumberField key={key} label={`${PLANNING_ASSUMPTION_LABELS[a.id]}・${label}（%）`} percent value={a[key]} onChange={(n) => update("assumptions", config.assumptions.map((v) => v.id === a.id ? { ...v, [key]: n } : v))} />)}</fieldset>)}</div>
       <h2 className="text-lg font-semibold">3. 単独変更する代案と再現条件</h2>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><NumberField label="月初入金の増額（元と同じ区分・円）" value={config.alternatives.contributionIncrease} onChange={(n) => update("alternatives", { ...config.alternatives, contributionIncrease: n })} /><NumberField label="全支出の期限移動（月・負は前倒し）" step="1" value={config.alternatives.deadlineShiftMonths} onChange={(n) => update("alternatives", { ...config.alternatives, deadlineShiftMonths: n })} /><NumberField label="代案の株式比率（%）" percent value={config.alternatives.stockWeight} onChange={(n) => update("alternatives", { ...config.alternatives, stockWeight: n })} /><NumberField label="各条件の生成経路数（1〜2000）" step="1" value={config.paths} onChange={(n) => update("paths", n)} /><NumberField label="乱数seed（0〜4294967295整数）" step="1" value={config.seed} onChange={(n) => update("seed", n)} /></div>
-      <p className="text-xs text-slate-600">期限変更でも計算期間は固定。範囲外の支出を黙って延長しません。全比較で同じZ（経路・月）を共有します。</p>
+      <p className="text-xs text-slate-600">期限変更でも計算期間は固定。範囲外の支出を黙って延長しません。全比較で同じZ（経路・月）を共有します。経路数や期間を増やすと、端末により数十秒〜数分かかります。進捗を表示し、いつでも中止できます。</p>
       <label className="block text-xs">前提を選んだ理由・変更理由<textarea className={inputStyle} maxLength={1000} rows={2} value={config.changeReason} onChange={(e) => update("changeReason", e.target.value)} /></label>
       <div className="flex flex-wrap gap-3"><button className="rounded bg-blue-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" onClick={run} disabled={busy}>同じ条件で試算</button>{busy && <button className={buttonStyle} onClick={cancel}>試算を中止</button>}<button className={buttonStyle} onClick={() => { cancel(); setConfig(defaultGoalPlanningConfig()); setReport(null); setError(""); setNotice("入力を初期例に戻しました。"); }}>初期例へ戻す</button></div>
     </section>
-    {busy && <p role="status" className="rounded bg-blue-50 p-4 text-sm">月次経路を計算しています… {config.paths}経路 × 3前提 × 4計画。画面を離れるか中止すると処理を終了します。</p>}
+    {busy && <p role="status" className="rounded bg-blue-50 p-4 text-sm">月次経路を計算しています… 進捗{progress.total ? Math.floor(100 * progress.completed / progress.total) : 0}%（{progress.completed}/{progress.total}経路）。画面を離れるか中止すると処理を終了します。</p>}
     {error && <p role="alert" className="whitespace-pre-wrap break-words rounded border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
     {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
     {!report && !busy && <p className="text-sm text-slate-600">計算前です。入力を確認して試算してください。結果の自動保存はありません。再現には設定JSONを保存してください。</p>}

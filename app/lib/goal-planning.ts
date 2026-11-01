@@ -1,5 +1,5 @@
 /** Monthly JPY planning. No market data, tax, borrowing, or fitted probabilities. */
-export const GOAL_PLANNING_VERSION = "goal-planning-v1";
+export const GOAL_PLANNING_VERSION = "goal-planning-v1.1";
 export const MAX_PLANNING_BALANCE = 1e18;
 /** Settlement classification only; actual payments/balances remain unrounded. */
 export const PLANNING_SHORTFALL_TOLERANCE_JPY = 1e-6;
@@ -40,7 +40,7 @@ export interface PlanningPoint {
 }
 export interface GoalPayment {
   id: string; label: string; month: number;
-  dueNominal: number; paidNominal: number; unpaidNominal: number; unpaidReal: number;
+  dueNominal: number; paidNominal: number; unpaidNominal: number; unpaidReal: number; shortfall: boolean;
 }
 export interface PlanningPath {
   points: PlanningPoint[];
@@ -155,76 +155,215 @@ function assertConfig(config: GoalPlanningConfig) {
   const errors = validateGoalPlanningConfig(config);
   if (errors.length) throw new Error(errors.join("\n"));
 }
-function checked(v: number): number {
-  if (!Number.isFinite(v) || v < 0 || v > MAX_PLANNING_BALANCE) throw new Error("計算可能な資金範囲（0〜10^18円）を超えました。金額・期間・率を見直してください。経路の切捨ては行いません。");
-  return v;
-}
 function factor(exponent: number): number {
   if (!Number.isFinite(exponent) || Math.abs(exponent) > 600) throw new Error("率と期間の組合せが計算可能範囲を超えました。極端な前提を見直してください。");
   return Math.exp(exponent);
 }
-function reportableUnpaid(due: number, paid: number, index: number): number {
-  const gap = Math.max(0, due - paid);
-  // Both nominal and today's purchasing-power gap must be <= one micro-yen.
-  return gap <= PLANNING_SHORTFALL_TOLERANCE_JPY && gap / index <= PLANNING_SHORTFALL_TOLERANCE_JPY ? 0 : gap;
-}
-function nominal(money: PlanningMoney, inflationIndex: number): number {
-  return checked(money.amount * (money.basis === "real" ? inflationIndex : 1));
-}
-/** Internal kernel; caller validates before bulk evaluation. Gross series is stock-only, months 1..H. */
-function walk(config: GoalPlanningConfig, assumption: PlanningAssumption, stockGross: readonly number[]): PlanningPath {
-  const h = config.horizonMonths;
-  if (stockGross.length !== h || stockGross.some((g) => !Number.isFinite(g) || g <= 0)) throw new Error("株式の月次倍率は、固定期間と同じ長さの正の有限数列にしてください。");
-  const inflationLog = Math.log1p(assumption.inflation) / 12;
-  const cashGross = factor(Math.log1p(assumption.cashReturn) / 12);
-  const feeRate = -Math.expm1(Math.log1p(-config.annualFee) / 12);
-  let balance = nominal(config.initial, 1);
-  const points: PlanningPoint[] = [], goals: GoalPayment[] = [];
-  let firstGoalShortfallMonth: number | null = null, firstFeeShortfallMonth: number | null = null;
-  let totalGoalUnpaidReal = 0, totalFeeUnpaidReal = 0;
-  for (let month = 0; month <= h; month++) {
-    const index = factor(inflationLog * month);
-    let contributionNominal = 0, feePaidNominal = 0, feeUnpaidReal = 0;
-    if (month > 0) {
-      // Beginning-of-month real contribution uses I_(m-1), not I_m.
-      contributionNominal = nominal(config.monthlyContribution, factor(inflationLog * (month - 1)));
-      balance = checked(balance + contributionNominal);
-      balance = checked(balance * (config.stockWeight * stockGross[month - 1] + (1 - config.stockWeight) * cashGross));
-      const proportionalFee = checked(balance * feeRate);
-      const feeDue = checked(proportionalFee + config.monthlyFixedFee);
-      feePaidNominal = Math.min(balance, feeDue);
-      feeUnpaidReal = checked(reportableUnpaid(feeDue, feePaidNominal, index) / index);
-      balance = checked(balance - feePaidNominal);
-      if (feeUnpaidReal > 0 && firstFeeShortfallMonth === null) firstFeeShortfallMonth = month;
-      totalFeeUnpaidReal = checked(totalFeeUnpaidReal + feeUnpaidReal);
-    }
-    const due = config.goals.filter((g) => g.month === month).map((g) => ({ g, amount: nominal(g, index) }));
-    const totalDue = checked(due.reduce((s, g) => s + g.amount, 0));
-    const totalPaid = Math.min(balance, totalDue);
-    const payFraction = totalDue > 0 ? totalPaid / totalDue : 1;
-    const totalUnpaid = reportableUnpaid(totalDue, totalPaid, index);
-    let goalUnpaidReal = 0;
-    for (const { g, amount } of due) {
-      const paidNominal = amount * payFraction;
-      const unpaidNominal = totalDue > 0 ? totalUnpaid * (amount / totalDue) : 0;
-      const unpaidReal = checked(unpaidNominal / index);
-      goals.push({ id: g.id, label: g.label, month, dueNominal: amount, paidNominal, unpaidNominal, unpaidReal });
-      goalUnpaidReal = checked(goalUnpaidReal + unpaidReal);
-    }
-    balance = checked(balance - totalPaid);
-    if (goalUnpaidReal > 0 && firstGoalShortfallMonth === null) firstGoalShortfallMonth = month;
-    totalGoalUnpaidReal = checked(totalGoalUnpaidReal + goalUnpaidReal);
-    points.push({ month, nominal: balance, real: checked(balance / index), contributionNominal, feePaidNominal, feeUnpaidReal, goalUnpaidReal });
+// Decimal fixed point: products/divisions truncate toward zero at 30 decimal places.
+// Input decimals must be exact here; number conversion is only for outputs/error budgets.
+const FIXED_SCALE = BigInt("1000000000000000000000000000000");
+const FIXED_SCALE_NUMBER = 1e30;
+const FIXED_UNIT = 1e-30;
+const FIXED_MAX_MONEY = BigInt("1000000000000000000") * FIXED_SCALE;
+const FIXED_SHORTFALL_TOLERANCE = BigInt("1000000000000000000000000"); // 1e-6 JPY
+const PRECISION_BUDGET_JPY = 1e-8;
+const ZERO = BigInt(0), ONE = BigInt(1), TWO = BigInt(2), TWELVE = BigInt(12);
+const precisionError = () => new Error("金額・率・期間の組合せが計算精度の範囲を超えました。正の値を0にしたり、不確かな不足を経路割合へ数えたりせず、試算全体を中止します。");
+function fixedInput(value: number): bigint {
+  if (!Number.isFinite(value)) throw precisionError();
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(value.toString());
+  if (!match) throw precisionError();
+  const fraction = match[3] ?? "";
+  const digits = BigInt(match[2] + fraction);
+  const shift = 30 + Number(match[4] ?? 0) - fraction.length;
+  let absolute: bigint;
+  if (shift >= 0) absolute = digits * BigInt(10) ** BigInt(shift);
+  else {
+    const divisor = BigInt(10) ** BigInt(-shift);
+    if (digits % divisor !== ZERO) throw precisionError();
+    absolute = digits / divisor;
   }
-  return { points, goals, terminalReal: points[h].real, totalGoalUnpaidReal, totalFeeUnpaidReal, firstGoalShortfallMonth, firstFeeShortfallMonth };
+  return match[1] ? -absolute : absolute;
+}
+function fixedProduct(a: bigint, b: bigint): bigint {
+  if (a === ZERO || b === ZERO) return ZERO;
+  if (a === FIXED_SCALE) return b;
+  if (b === FIXED_SCALE) return a;
+  const raw = a * b, value = raw / FIXED_SCALE;
+  if (raw > ZERO && value === ZERO) throw precisionError();
+  return value;
+}
+function fixedQuotient(a: bigint, b: bigint): bigint {
+  if (a < ZERO || b <= ZERO) throw precisionError();
+  if (a === ZERO) return ZERO;
+  if (b === FIXED_SCALE) return a;
+  const value = a * FIXED_SCALE / b;
+  if (a > ZERO && value === ZERO) throw precisionError();
+  return value;
+}
+function fixedMoney(value: bigint): bigint {
+  if (value < ZERO || value > FIXED_MAX_MONEY) throw new Error("計算可能な資金範囲（0〜10^18円）を超えました。金額・期間・率を見直してください。経路の切捨ては行いません。");
+  return value;
+}
+function outputNumber(value: bigint): number { return Number(value) / FIXED_SCALE_NUMBER; }
+interface FixedFactor { value: bigint; error: number }
+/** The true positive 12th root lies in [floor, floor + one fixed unit). */
+function twelfthRoot(annualGross: bigint): FixedFactor {
+  if (annualGross <= ZERO) throw precisionError();
+  const target = annualGross * FIXED_SCALE ** BigInt(11);
+  let low = ZERO, high = (annualGross > FIXED_SCALE ? annualGross : FIXED_SCALE) + ONE;
+  while (high - low > ONE) {
+    const middle = (low + high) / TWO;
+    if (middle ** TWELVE <= target) low = middle;
+    else high = middle;
+  }
+  if (low === ZERO) throw precisionError();
+  return { value: low, error: low ** TWELVE === target ? 0 : FIXED_UNIT };
+}
+function productError(a: bigint, aError: number, b: bigint, bError: number): number {
+  if ((a === ZERO && aError === 0) || (b === ZERO && bError === 0)) return 0;
+  return (aError * outputNumber(b) + (outputNumber(a) + aError) * bError + FIXED_UNIT) * (1 + 1e-12);
+}
+function minimumError(a: bigint, aError: number, b: bigint, bError: number): number {
+  if (outputNumber(a - b) > aError + bError) return bError;
+  if (outputNumber(b - a) > aError + bError) return aError;
+  return Math.max(aError, bError);
+}
+/** Difficult deflation/cancellation aborts the whole trial; no path is discarded. */
+function ensurePrecision(value: bigint, error: number, index: bigint, indexError: number): void {
+  const i = outputNumber(index), v = outputNumber(value);
+  const denominator = i - indexError;
+  const realError = (error + Math.abs(v / i) * indexError) / denominator + FIXED_UNIT;
+  if (!(denominator > 0) || !Number.isFinite(error) || !Number.isFinite(realError) || error >= PRECISION_BUDGET_JPY || realError >= PRECISION_BUDGET_JPY) throw precisionError();
+}
+function fixedUnpaid(due: bigint, paid: bigint, index: bigint): bigint {
+  const gap = due - paid;
+  // Both comparisons happen before output conversion. The tolerance is unchanged.
+  return gap <= FIXED_SHORTFALL_TOLERANCE && gap * FIXED_SCALE <= FIXED_SHORTFALL_TOLERANCE * index ? ZERO : gap;
+}
+interface PlanningKernel {
+  config: GoalPlanningConfig;
+  index: FixedFactor[];
+  cash: FixedFactor;
+  stock: FixedFactor;
+  fee: FixedFactor;
+  weight: bigint;
+  initial: bigint;
+  contributions: { amount: bigint; error: number }[];
+  fixedFee: bigint;
+  goalsByMonth: { goal: PlanningGoal; amount: bigint; error: number }[][];
+}
+function planningKernel(config: GoalPlanningConfig, a: PlanningAssumption): PlanningKernel {
+  const inflation = twelfthRoot(FIXED_SCALE + fixedInput(a.inflation));
+  const index: FixedFactor[] = [{ value: FIXED_SCALE, error: 0 }];
+  const inflationLog = Math.log1p(a.inflation) / 12;
+  for (let month = 1; month <= config.horizonMonths; month++) {
+    factor(inflationLog * month);
+    const previous = index[month - 1];
+    index.push({ value: fixedProduct(previous.value, inflation.value), error: productError(previous.value, previous.error, inflation.value, inflation.error) });
+  }
+  const retention = twelfthRoot(FIXED_SCALE - fixedInput(config.annualFee));
+  const goalsByMonth: PlanningKernel["goalsByMonth"] = Array.from({ length: config.horizonMonths + 1 }, () => []);
+  config.goals.forEach((goal) => {
+    const amount = fixedInput(goal.amount), i = index[goal.month];
+    goalsByMonth[goal.month].push({ goal, amount: goal.basis === "real" ? fixedMoney(fixedProduct(amount, i.value)) : amount, error: goal.basis === "real" ? productError(amount, 0, i.value, i.error) : 0 });
+  });
+  const contribution = fixedInput(config.monthlyContribution.amount);
+  const contributions = index.slice(0, config.horizonMonths).map((i) => ({ amount: config.monthlyContribution.basis === "real" ? fixedMoney(fixedProduct(contribution, i.value)) : contribution, error: config.monthlyContribution.basis === "real" ? productError(contribution, 0, i.value, i.error) : 0 }));
+  return { config, index, cash: twelfthRoot(FIXED_SCALE + fixedInput(a.cashReturn)), stock: twelfthRoot(FIXED_SCALE + fixedInput(a.stockReturn)), fee: { value: FIXED_SCALE - retention.value, error: retention.error }, weight: fixedInput(config.stockWeight), initial: fixedInput(config.initial.amount), contributions, fixedFee: fixedInput(config.monthlyFixedFee), goalsByMonth };
+}
+/** Asset mixing is path/month specific but shared by alternatives with the same weight. */
+function portfolioFactors(kernel: PlanningKernel, stock: readonly FixedFactor[]): readonly FixedFactor[] {
+  if (kernel.weight === FIXED_SCALE) return stock;
+  if (kernel.weight === ZERO) return stock.map(() => kernel.cash);
+  return stock.map((s) => ({
+    value: fixedProduct(kernel.weight, s.value) + fixedProduct(FIXED_SCALE - kernel.weight, kernel.cash.value),
+    error: productError(kernel.weight, 0, s.value, s.error) + productError(FIXED_SCALE - kernel.weight, 0, kernel.cash.value, kernel.cash.error),
+  }));
+}
+/** Proportional settlement; deterministic largest-remainder allocation of 1e-30 JPY. */
+function allocatePayments(due: { id: string; amount: bigint }[], totalDue: bigint, totalPaid: bigint): bigint[] {
+  if (totalDue === ZERO) return due.map(() => ZERO);
+  const parts = due.map((g) => ({ id: g.id, paid: g.amount * totalPaid / totalDue, remainder: g.amount * totalPaid % totalDue }));
+  let remainder = totalPaid - parts.reduce((sum, p) => sum + p.paid, ZERO);
+  const ranked = [...parts].sort((a, b) => a.remainder === b.remainder ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.remainder > b.remainder ? -1 : 1);
+  for (const part of ranked) { if (remainder === ZERO) break; part.paid += ONE; remainder -= ONE; }
+  return parts.map((p) => p.paid);
+}
+/** Internal kernel. Money, settlement decisions and shortage flags stay fixed-point. */
+interface WalkResult extends PlanningPath {
+  monthlyReal: number[];
+  goalShortfalls: { id: string; unpaidReal: number; shortfall: boolean }[];
+}
+function detailedPath(r: WalkResult): PlanningPath {
+  return { points: r.points, goals: r.goals, terminalReal: r.terminalReal, totalGoalUnpaidReal: r.totalGoalUnpaidReal, totalFeeUnpaidReal: r.totalFeeUnpaidReal, firstGoalShortfallMonth: r.firstGoalShortfallMonth, firstFeeShortfallMonth: r.firstFeeShortfallMonth };
+}
+function walk(kernel: PlanningKernel, stockGross: readonly FixedFactor[], captureDetails = true): WalkResult {
+  const { config } = kernel, h = config.horizonMonths;
+  let balance = fixedMoney(kernel.initial), balanceError = 0;
+  const points: PlanningPoint[] = [], goals: GoalPayment[] = [];
+  const monthlyReal: number[] = [], goalShortfalls: WalkResult["goalShortfalls"] = [];
+  let firstGoalShortfallMonth: number | null = null, firstFeeShortfallMonth: number | null = null;
+  let totalGoalUnpaidReal = ZERO, totalFeeUnpaidReal = ZERO;
+  for (let month = 0; month <= h; month++) {
+    const index = kernel.index[month];
+    let contributionNominal = ZERO, feePaidNominal = ZERO, feeUnpaidReal = ZERO;
+    if (month > 0) {
+      const contribution = kernel.contributions[month - 1];
+      contributionNominal = contribution.amount;
+      balance = fixedMoney(balance + contributionNominal); balanceError += contribution.error;
+      const gross = stockGross[month - 1];
+      balanceError = productError(balance, balanceError, gross.value, gross.error);
+      balance = fixedMoney(fixedProduct(balance, gross.value));
+      const proportionalFee = fixedMoney(fixedProduct(balance, kernel.fee.value));
+      const feeError = productError(balance, balanceError, kernel.fee.value, kernel.fee.error);
+      const feeDue = fixedMoney(proportionalFee + kernel.fixedFee);
+      feePaidNominal = balance < feeDue ? balance : feeDue;
+      const paidError = minimumError(balance, balanceError, feeDue, feeError);
+      ensurePrecision(feeDue - feePaidNominal, feeError + paidError, index.value, index.error);
+      feeUnpaidReal = fixedMoney(fixedQuotient(fixedUnpaid(feeDue, feePaidNominal, index.value), index.value));
+      const certainlyExhausted = feeDue - balance > ZERO && outputNumber(feeDue - balance) > feeError + balanceError;
+      balance = fixedMoney(balance - feePaidNominal);
+      balanceError = certainlyExhausted ? 0 : balanceError + paidError;
+      if (feeUnpaidReal > ZERO && firstFeeShortfallMonth === null) firstFeeShortfallMonth = month;
+      totalFeeUnpaidReal = fixedMoney(totalFeeUnpaidReal + feeUnpaidReal);
+    }
+    const due = kernel.goalsByMonth[month];
+    const totalDue = fixedMoney(due.reduce((sum, g) => sum + g.amount, ZERO));
+    const dueError = due.reduce((sum, g) => sum + g.error, 0);
+    const totalPaid = balance < totalDue ? balance : totalDue;
+    const paidError = minimumError(balance, balanceError, totalDue, dueError);
+    ensurePrecision(totalDue - totalPaid, dueError + paidError, index.value, index.error);
+    const totalUnpaid = fixedUnpaid(totalDue, totalPaid, index.value);
+    const payments = allocatePayments(due.map((g) => ({ id: g.goal.id, amount: g.amount })), totalDue, totalPaid);
+    for (let i = 0; i < due.length; i++) {
+      const { goal, amount } = due[i];
+      const unpaidNominal = totalUnpaid === ZERO ? ZERO : amount - payments[i];
+      const unpaidReal = fixedMoney(fixedQuotient(unpaidNominal, index.value));
+      goalShortfalls.push({ id: goal.id, unpaidReal: outputNumber(unpaidReal), shortfall: unpaidNominal > ZERO });
+      if (captureDetails) goals.push({ id: goal.id, label: goal.label, month, dueNominal: outputNumber(amount), paidNominal: outputNumber(payments[i]), unpaidNominal: outputNumber(unpaidNominal), unpaidReal: outputNumber(unpaidReal), shortfall: unpaidNominal > ZERO });
+    }
+    const goalUnpaidReal = fixedMoney(fixedQuotient(totalUnpaid, index.value));
+    const certainlyExhausted = totalDue - balance > ZERO && outputNumber(totalDue - balance) > dueError + balanceError;
+    balance = fixedMoney(balance - totalPaid);
+    balanceError = certainlyExhausted ? 0 : balanceError + paidError;
+    ensurePrecision(balance, balanceError, index.value, index.error);
+    if (goalUnpaidReal > ZERO && firstGoalShortfallMonth === null) firstGoalShortfallMonth = month;
+    totalGoalUnpaidReal = fixedMoney(totalGoalUnpaidReal + goalUnpaidReal);
+    const real = outputNumber(fixedMoney(fixedQuotient(balance, index.value)));
+    monthlyReal.push(real);
+    if (captureDetails) points.push({ month, nominal: outputNumber(balance), real, contributionNominal: outputNumber(contributionNominal), feePaidNominal: outputNumber(feePaidNominal), feeUnpaidReal: outputNumber(feeUnpaidReal), goalUnpaidReal: outputNumber(goalUnpaidReal) });
+  }
+  return { points, goals, monthlyReal, goalShortfalls, terminalReal: monthlyReal[h], totalGoalUnpaidReal: outputNumber(totalGoalUnpaidReal), totalFeeUnpaidReal: outputNumber(totalFeeUnpaidReal), firstGoalShortfallMonth, firstFeeShortfallMonth };
 }
 export function simulateGoalPlan(config: GoalPlanningConfig, assumption: PlanningAssumption, stockGross?: readonly number[]): PlanningPath {
   assertConfig(config);
-  // Validate separate assumption even if it is not one of the stored scenarios.
   const candidate = { ...config, assumptions: config.assumptions.map((a) => a.id === assumption.id ? assumption : a) };
   assertConfig(candidate);
   if (!config.assumptions.some((a) => a.id === assumption.id)) throw new Error("未知の前提です。");
-  return walk(config, assumption, stockGross ?? Array.from({ length: config.horizonMonths }, () => factor(Math.log1p(assumption.stockReturn) / 12)));
+  if (stockGross && (stockGross.length !== config.horizonMonths || stockGross.some((g) => !Number.isFinite(g) || g <= 0))) throw new Error("株式の月次倍率は、固定期間と同じ長さの正の有限数列にしてください。");
+  const kernel = planningKernel(config, assumption);
+  return detailedPath(walk(kernel, portfolioFactors(kernel, stockGross ? stockGross.map((g) => ({ value: fixedInput(g), error: 0 })) : Array.from({ length: config.horizonMonths }, () => kernel.stock))));
 }
 /** Seeded mulberry32 + Box-Muller. Fixed H => fixed Z(path, month) across all comparisons. */
 export function planningShocks(seed: number, paths: number, months: number): Float64Array {
@@ -242,36 +381,47 @@ function quantile(values: number[], p: number): number {
   const a = [...values].sort((x, y) => x - y), at = (a.length - 1) * p, i = Math.floor(at);
   return a[i] + (a[Math.ceil(at)] - a[i]) * (at - i);
 }
-function distribution(config: GoalPlanningConfig, a: PlanningAssumption, shocks: Float64Array): PlanningDistribution {
-  const terminals: number[] = [], firstMonths: number[] = [];
-  const monthly: number[][] = Array.from({ length: config.horizonMonths + 1 }, () => []);
-  const perGoal = new Map(config.goals.map((g) => [g.id, { g, amounts: [] as number[], count: 0 }]));
-  let anyGoalShortfallCount = 0, feeShortfallCount = 0, meanGoalUnpaidReal = 0, meanFeeUnpaidReal = 0;
+function distributions(kernels: PlanningKernel[], a: PlanningAssumption, shocks: Float64Array, onProgress?: (paths: number) => void): PlanningDistribution[] {
+  const config = kernels[0].config;
+  const states = kernels.map((kernel) => ({
+    config: kernel.config,
+    terminals: [] as number[], firstMonths: [] as number[],
+    monthly: Array.from({ length: config.horizonMonths + 1 }, () => [] as number[]),
+    perGoal: new Map(kernel.config.goals.map((g) => [g.id, { g, amounts: [] as number[], count: 0 }])),
+    anyGoalShortfallCount: 0, feeShortfallCount: 0, meanGoalUnpaidReal: 0, meanFeeUnpaidReal: 0,
+  }));
   const drift = (Math.log1p(a.stockReturn) - a.stockVolatility ** 2 / 2) / 12;
   for (let path = 0; path < config.paths; path++) {
-    const gross = Array.from({ length: config.horizonMonths }, (_, month) => factor(drift + a.stockVolatility * shocks[path * config.horizonMonths + month] / Math.sqrt(12)));
-    const r = walk(config, a, gross);
-    terminals.push(r.terminalReal);
-    if (r.firstGoalShortfallMonth !== null) { anyGoalShortfallCount++; firstMonths.push(r.firstGoalShortfallMonth); }
-    if (r.firstFeeShortfallMonth !== null) feeShortfallCount++;
-    meanGoalUnpaidReal += r.totalGoalUnpaidReal / config.paths;
-    meanFeeUnpaidReal += r.totalFeeUnpaidReal / config.paths;
-    for (const g of r.goals) {
-      const bucket = perGoal.get(g.id)!;
-      bucket.amounts.push(g.unpaidReal); if (g.unpaidReal > 0) bucket.count++;
-    }
-    r.points.forEach((p) => monthly[p.month].push(p.real));
+    // All four alternatives share this exact immutable factor vector.
+    const gross = Array.from({ length: config.horizonMonths }, (_, month) => a.stockVolatility === 0 ? kernels[0].stock : { value: fixedInput(factor(drift + a.stockVolatility * shocks[path * config.horizonMonths + month] / Math.sqrt(12))), error: 0 });
+    const mixed = new Map<bigint, readonly FixedFactor[]>();
+    kernels.forEach((kernel, i) => {
+      let portfolio = mixed.get(kernel.weight);
+      if (!portfolio) { portfolio = portfolioFactors(kernel, gross); mixed.set(kernel.weight, portfolio); }
+      const r = walk(kernel, portfolio, false), state = states[i];
+      state.terminals.push(r.terminalReal);
+      if (r.firstGoalShortfallMonth !== null) { state.anyGoalShortfallCount++; state.firstMonths.push(r.firstGoalShortfallMonth); }
+      if (r.firstFeeShortfallMonth !== null) state.feeShortfallCount++;
+      state.meanGoalUnpaidReal += r.totalGoalUnpaidReal / config.paths;
+      state.meanFeeUnpaidReal += r.totalFeeUnpaidReal / config.paths;
+      for (const g of r.goalShortfalls) {
+        const bucket = state.perGoal.get(g.id)!;
+        bucket.amounts.push(g.unpaidReal); if (g.shortfall) bucket.count++;
+      }
+      r.monthlyReal.forEach((real, month) => state.monthly[month].push(real));
+    });
+    if ((path + 1) % 10 === 0 || path + 1 === config.paths) onProgress?.(path + 1);
   }
-  return {
-    count: config.paths, anyGoalShortfallCount, feeShortfallCount,
-    firstGoalShortfallMedianMonth: firstMonths.length ? quantile(firstMonths, 0.5) : null,
-    terminal: { p10: quantile(terminals, 0.1), p50: quantile(terminals, 0.5), p90: quantile(terminals, 0.9) },
-    meanGoalUnpaidReal, meanFeeUnpaidReal,
-    goals: [...perGoal.values()].map(({ g, count, amounts }) => ({ id: g.id, label: g.label, month: g.month, shortfallCount: count, meanUnpaidReal: amounts.reduce((s, v) => s + v / config.paths, 0), p90UnpaidReal: quantile(amounts, 0.9) })),
-    band: monthly.map((values, month) => ({ month, p10: quantile(values, 0.1), p50: quantile(values, 0.5), p90: quantile(values, 0.9) })),
-  };
+  return states.map((s) => ({
+    count: config.paths, anyGoalShortfallCount: s.anyGoalShortfallCount, feeShortfallCount: s.feeShortfallCount,
+    firstGoalShortfallMedianMonth: s.firstMonths.length ? quantile(s.firstMonths, 0.5) : null,
+    terminal: { p10: quantile(s.terminals, 0.1), p50: quantile(s.terminals, 0.5), p90: quantile(s.terminals, 0.9) },
+    meanGoalUnpaidReal: s.meanGoalUnpaidReal, meanFeeUnpaidReal: s.meanFeeUnpaidReal,
+    goals: [...s.perGoal.values()].map(({ g, count, amounts }) => ({ id: g.id, label: g.label, month: g.month, shortfallCount: count, meanUnpaidReal: amounts.reduce((sum, v) => sum + v / config.paths, 0), p90UnpaidReal: quantile(amounts, 0.9) })),
+    band: s.monthly.map((values, month) => ({ month, p10: quantile(values, 0.1), p50: quantile(values, 0.5), p90: quantile(values, 0.9) })),
+  }));
 }
-export function evaluateGoalPlanning(config: GoalPlanningConfig): PlanningReport {
+export function evaluateGoalPlanning(config: GoalPlanningConfig, onProgress?: (progress: { completed: number; total: number }) => void): PlanningReport {
   assertConfig(config);
   const shocks = planningShocks(config.seed, config.paths, config.horizonMonths);
   const variants = [
@@ -280,7 +430,16 @@ export function evaluateGoalPlanning(config: GoalPlanningConfig): PlanningReport
     { id: "deadline", label: "期限変更", config: { ...config, goals: config.goals.map((g) => ({ ...g, month: g.month + config.alternatives.deadlineShiftMonths })) } },
     { id: "allocation", label: "配分変更", config: { ...config, stockWeight: config.alternatives.stockWeight } },
   ];
-  const comparisons = variants.flatMap((v) => config.assumptions.map((a) => ({ id: `${v.id}-${a.id}`, label: `${v.label} / ${PLANNING_ASSUMPTION_LABELS[a.id]}`, assumption: a, deterministic: walk(v.config, a, Array.from({ length: config.horizonMonths }, () => factor(Math.log1p(a.stockReturn) / 12))), distribution: distribution(v.config, a, shocks) })));
+  const byId = new Map<string, PlanningComparison>();
+  config.assumptions.forEach((a, scenario) => {
+    const kernels = variants.map((v) => planningKernel(v.config, a));
+    const results = distributions(kernels, a, shocks, (completed) => onProgress?.({ completed: (scenario * config.paths + completed) * variants.length, total: config.assumptions.length * config.paths * variants.length }));
+    variants.forEach((v, i) => {
+      const kernel = kernels[i], id = `${v.id}-${a.id}`;
+      byId.set(id, { id, label: `${v.label} / ${PLANNING_ASSUMPTION_LABELS[a.id]}`, assumption: a, deterministic: detailedPath(walk(kernel, portfolioFactors(kernel, Array.from({ length: config.horizonMonths }, () => kernel.stock)))), distribution: results[i] });
+    });
+  });
+  const comparisons = variants.flatMap((v) => config.assumptions.map((a) => byId.get(`${v.id}-${a.id}`)!));
   return { modelVersion: GOAL_PLANNING_VERSION, config: JSON.parse(exportGoalPlanningConfig(config)), comparisons };
 }
 export function exportGoalPlanningConfig(config: GoalPlanningConfig): string {

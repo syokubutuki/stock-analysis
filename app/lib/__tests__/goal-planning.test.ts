@@ -112,7 +112,7 @@ test("overflow is an explicit whole-trial error rather than capped or dropped pa
   assert.equal(validateGoalPlanningConfig(c).length, 0);
   assert.throws(() => evaluateGoalPlanning(c), /計算可能/);
   const deflation = config(600); deflation.assumptions[0].inflation = -1 + Number.EPSILON;
-  assert.throws(() => simulateGoalPlan(deflation, deflation.assumptions[0]), /計算可能/);
+  assert.throws(() => simulateGoalPlan(deflation, deflation.assumptions[0]), /計算精度|計算可能/);
 });
 test("empty goals do not fabricate a per-goal probability and invalid gross paths fail", () => {
   const c = config(1); const d = evaluateGoalPlanning(c).comparisons[0].distribution;
@@ -182,4 +182,85 @@ test("assumption ids reject arrays, nonstrings, duplicates and missing entries; 
   const report = evaluateGoalPlanning(imported);
   assert.equal(new Set(report.comparisons.map((r) => r.id)).size, 12);
   assert.equal(report.comparisons.filter((r) => r.id === "current-base").length, 1);
+});
+
+test("360/600-month real equality never becomes a false all-path shortage, even at large capital", () => {
+  for (const months of [360, 600]) for (const capital of [30000000, 1e12]) {
+    const c = config(months); c.initial.amount = capital;
+    c.assumptions = c.assumptions.map((a) => ({ ...a, cashReturn: 0.01, inflation: 0.01 }));
+    c.goals = [{ id: "equal", label: "同じ購買力", month: months, amount: capital, basis: "real" }];
+    const r = evaluateGoalPlanning(c).comparisons[0];
+    // Independent identity: B0*(1+r)^(H/12)/(1+pi)^(H/12) = B0 when r=pi.
+    assert.equal(r.deterministic.totalGoalUnpaidReal, 0);
+    assert.equal(r.deterministic.firstGoalShortfallMonth, null);
+    assert.equal(r.deterministic.goals[0].shortfall, false);
+    assert.equal(r.distribution.anyGoalShortfallCount, 0); assert.equal(r.distribution.goals[0].shortfallCount, 0);
+    assert.ok(r.deterministic.terminalReal < 1e-12);
+  }
+});
+test("nominal equality remains funded after 600 inflation conversions; exact monthly root retains capital", () => {
+  const c = config(600); c.initial.amount = 1e12;
+  c.assumptions[0].inflation = 0.01;
+  c.goals = [{ id: "nominal", label: "名目固定", month: 600, amount: 1e12, basis: "nominal" }];
+  assert.equal(simulateGoalPlan(c, c.assumptions[0]).totalGoalUnpaidReal, 0);
+  const exact = config(12); exact.initial.amount = 1000; exact.assumptions[0].cashReturn = 2.138428376721;
+  const r = simulateGoalPlan(exact, exact.assumptions[0]);
+  // 1.1^12=3.138428376721, a terminating-decimal perfect 12th power.
+  assert.ok(Math.abs(r.points[1].nominal - 1100) < 1e-10);
+  assert.ok(Math.abs(r.terminalReal - 3138.428376721) < 1e-10);
+});
+test("genuine two-micro-yen shortfall survives long real conversion and same-month splitting", () => {
+  const c = config(600); c.initial.amount = 30000000;
+  c.assumptions = c.assumptions.map((a) => ({ ...a, cashReturn: 0.01, inflation: 0.01 }));
+  c.goals = [{ id: "tiny", label: "実不足", month: 600, amount: 30000000.000002, basis: "real" }];
+  const r = evaluateGoalPlanning(c).comparisons[0];
+  assert.ok(Math.abs(r.deterministic.totalGoalUnpaidReal - 0.000002) < 1e-15);
+  assert.equal(r.distribution.anyGoalShortfallCount, 8); assert.equal(r.distribution.goals[0].shortfallCount, 8);
+  c.goals = [0, 1, 2].map((i) => ({ id: `${i}`, label: `${i}`, month: 600, amount: 10000000.000001, basis: "real" }));
+  const split = simulateGoalPlan(c, c.assumptions[0]);
+  assert.ok(Math.abs(split.totalGoalUnpaidReal - 0.000003) < 1e-15);
+  assert.ok(split.goals.every((g) => g.shortfall));
+  const reversed = { ...c, goals: [...c.goals].reverse() };
+  assert.deepEqual([...simulateGoalPlan(reversed, reversed.assumptions[0]).goals].sort((a, b) => a.id.localeCompare(b.id)), split.goals);
+});
+test("unrepresentable positive amounts, factors, and inadequate deflation precision abort explicitly", () => {
+  const c = config(1); c.initial.amount = 1e-31;
+  assert.throws(() => simulateGoalPlan(c, c.assumptions[0]), /計算精度/);
+  c.initial.amount = 1; assert.throws(() => simulateGoalPlan(c, c.assumptions[0], [1e-31]), /計算精度/);
+  const deflation = config(600); deflation.initial.amount = 1e12; deflation.assumptions[0].inflation = -0.5;
+  assert.throws(() => simulateGoalPlan(deflation, deflation.assumptions[0]), /計算精度/);
+});
+
+test("mixed money bases, portfolio growth, costs and same-month goals match 100-digit independent Decimal", () => {
+  // Python Decimal(precision=100), independent 12th powers and a cash-flow ledger.
+  const references = [
+    { basis: "nominal" as const, nominal: 131792.318728229509, real: 125441.826273151228, fees: 3437.915079994765, contributions: 8296.08, payments: [100, 1234.56, 500, 1281.25, 5000] },
+    { basis: "real" as const, nominal: 131727.174125531367, real: 125379.820702468880, fees: 3439.326865794185, contributions: 8495.599386321630, payments: [100, 1249.896737110710, 500, 1281.25, 5253.125] },
+  ];
+  for (const expected of references) {
+    const c = config(24); c.initial.amount = 123456.789; c.monthlyContribution = { amount: 345.67, basis: expected.basis };
+    c.stockWeight = 0.6; c.annualFee = 0.012; c.monthlyFixedFee = 12.34;
+    c.assumptions[0] = { id: "base", stockReturn: 0.07, stockVolatility: 0, cashReturn: 0.01, inflation: 0.025 };
+    c.goals = [[0, 100, "nominal"], [6, 1234.56, expected.basis], [12, 500, "nominal"], [12, 1250, "real"], [24, 5000, expected.basis]].map(([month, amount, basis], i) => ({ id: `${i}`, label: `${i}`, month: month as number, amount: amount as number, basis: basis as "nominal" | "real" }));
+    const r = simulateGoalPlan(c, c.assumptions[0]);
+    const absolute = (actual: number, target: number) => assert.ok(Math.abs(actual - target) < 2e-8, `${actual} != ${target}`);
+    absolute(r.points[24].nominal, expected.nominal); absolute(r.terminalReal, expected.real);
+    absolute(r.points.reduce((sum, p) => sum + p.feePaidNominal, 0), expected.fees);
+    absolute(r.points.reduce((sum, p) => sum + p.contributionNominal, 0), expected.contributions);
+    r.goals.forEach((g, i) => absolute(g.paidNominal, expected.payments[i]));
+    const gross = 0.6 * 1.07 ** (1 / 12) + 0.4 * 1.01 ** (1 / 12);
+    for (let month = 1; month <= 24; month++) {
+      const p = r.points[month], before = r.points[month - 1].nominal;
+      const withdrawals = r.goals.filter((g) => g.month === month).reduce((sum, g) => sum + g.paidNominal, 0);
+      absolute((before + p.contributionNominal) * gross - p.feePaidNominal - withdrawals, p.nominal);
+    }
+    assert.equal(r.totalGoalUnpaidReal, 0); assert.equal(r.totalFeeUnpaidReal, 0);
+  }
+});
+test("real tiny fee shortage is retained and fee payments still conserve nominal money", () => {
+  const c = config(1); c.initial.amount = 100; c.monthlyFixedFee = 100.000002;
+  c.goals = [{ id: "after-fee", label: "費用後", month: 1, amount: 100, basis: "nominal" }];
+  const r = simulateGoalPlan(c, c.assumptions[0]);
+  assert.ok(Math.abs(r.totalFeeUnpaidReal - 0.000002) < 1e-15);
+  assert.equal(r.points[1].feePaidNominal, 100); assert.equal(r.goals[0].paidNominal, 0); assert.equal(r.terminalReal, 0);
 });
