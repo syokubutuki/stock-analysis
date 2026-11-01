@@ -163,6 +163,8 @@ export function solveRequiredPER(s: ValuationSettings, key: ScenarioKey = "base"
   if (!forward.ok) return { status: "invalid", message: forward.issues.map((i) => i.message).join(" ") };
   const target = targetWealth(s);
   if (!Number.isFinite(target) || (target === 0 && s.targetAnnualReturn.value > -1)) return { status: "invalid", message: "目標終端資産が数値範囲を超えました（オーバーフロー/アンダーフロー）。" };
+  // At a target of exactly -100%, even the smallest positive cash dividend rules out zero wealth.
+  if (s.targetAnnualReturn.value === -1 && forward.dividends > 0) return { status: "no-solution", range: PER_RANGE };
   const low = projectUnchecked(s, candidate(s, key, "terminalPER", PER_RANGE[0]));
   const high = projectUnchecked(s, candidate(s, key, "terminalPER", PER_RANGE[1]));
   if (!low.ok || !high.ok) return { status: "invalid", message: "倍率の探索端点を有限数で評価できません。" };

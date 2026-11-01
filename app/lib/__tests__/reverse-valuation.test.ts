@@ -243,6 +243,15 @@ test("逆算評価: 独立式の通常解・PER端点・近い低感度でも識
   const result = solveRequiredPER(s); assert.equal(result.status, "solved");
   if (result.status === "solved") { close(result.value, 15, 1e-4); assert.ok(Math.abs(independentAnnual(s, result.value) - s.targetAnnualReturn.value) <= 1e-8); }
 });
+test("逆算評価: 微小な正の配当も、終端資産が厳密に0となる倍率を持たない", () => {
+  const s = flat();
+  s.horizon.value = 1;
+  s.targetAnnualReturn.value = -1;
+  s.payout.value = 1e-14;
+  assert.equal(project(s).dividends, 1e-12);
+  assert.deepEqual(solveRequiredPER(s), { status: "no-solution", range: PER_RANGE });
+});
+
 test("逆算評価: PER逆算のgross0・極小gross・年率0・非有限端点を明示", () => {
   const s = flat(); s.targetAnnualReturn.value = -1;
   const zero = solveRequiredPER(s); assert.equal(zero.status, "solved"); if (zero.status === "solved") assert.equal(zero.value, 0);
