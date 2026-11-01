@@ -75,7 +75,8 @@ export function validateValuation(s: ValuationSettings): ValuationIssue[] {
     if (!m.splitBasis || m.splitBasis !== p.splitBasis || !m.shareClass || m.shareClass !== p.shareClass) inapplicable("価格・利益・株式数の分割基準または株式種類が不明・不一致です。");
     if (!m.reportingScope || !m.accountingPeriod || !m.accountingStandard) inapplicable("利益・株式数には連結/単体、年次会計期間、会計基準の指定が必要です。");
     if (m.reportingScope !== earnings.provenance.reportingScope || m.accountingStandard !== earnings.provenance.accountingStandard ||
-      JSON.stringify(m.accountingPeriod) !== JSON.stringify(earnings.provenance.accountingPeriod)) inapplicable("純利益と株式数の会計期間・連結/単体・会計基準が一致しません。");
+      m.accountingPeriod?.kind !== earnings.provenance.accountingPeriod?.kind ||
+      m.accountingPeriod?.start !== earnings.provenance.accountingPeriod?.start || m.accountingPeriod?.end !== earnings.provenance.accountingPeriod?.end) inapplicable("純利益と株式数の会計期間・連結/単体・会計基準が一致しません。");
     if (m.referenceDate > s.projectionStart || (m.accountingPeriod && m.accountingPeriod.end > s.projectionStart)) inapplicable("基準日・会計期末が予測起点より後です。将来の財務を現在値として使えません。");
   }
   for (const [, field] of valuationFields(s)) {
@@ -162,10 +163,26 @@ export function solveRequiredPER(s: ValuationSettings, key: ScenarioKey = "base"
   if (!forward.ok) return { status: "invalid", message: forward.issues.map((i) => i.message).join(" ") };
   const target = targetWealth(s);
   if (!Number.isFinite(target) || (target === 0 && s.targetAnnualReturn.value > -1)) return { status: "invalid", message: "目標終端資産が数値範囲を超えました（オーバーフロー/アンダーフロー）。" };
+  const low = projectUnchecked(s, candidate(s, key, "terminalPER", PER_RANGE[0]));
+  const high = projectUnchecked(s, candidate(s, key, "terminalPER", PER_RANGE[1]));
+  if (!low.ok || !high.ok) return { status: "invalid", message: "倍率の探索端点を有限数で評価できません。" };
+  const gross = 1 + s.targetAnnualReturn.value;
+  // First-order roundoff scale, not a rigorous bound: H steps of EPS/dividend arithmetic,
+  // plus H/gross sensitivity when reconstructing wealth from a rounded annual return.
+  // Factor 8 allows several operations/pow rounding per step; it never widens the PER range.
+  // gross=0 is the exact target W*=0, so it has no annual-to-wealth reconstruction term.
+  const condition = gross === 0 ? 0 : Math.max(1, Math.abs(s.targetAnnualReturn.value)) / gross;
+  const wealthError = 8 * Number.EPSILON * (s.horizon.value + 1) * high.terminalWealth +
+    (gross === 0 ? 0 : 8 * Number.EPSILON * s.horizon.value * (1 + condition) * target);
+  if (!Number.isFinite(wealthError)) return { status: "invalid", message: "必要倍率の数値誤差尺度を有限数で評価できません。" };
+  if (target < low.terminalWealth && low.terminalWealth - target > wealthError ||
+    target > high.terminalWealth && target - high.terminalWealth > wealthError) return { status: "no-solution", range: PER_RANGE };
+  const wealthSpan = (PER_RANGE[1] - PER_RANGE[0]) * forward.terminalEPS;
+  if (!(wealthSpan > wealthError)) return { status: "invalid", message: "配当に対して終端EPSの感度が小さく、必要PERを数値精度内で識別できません。" };
   const rawValue = (target - forward.dividends) / forward.terminalEPS;
   const value = rawValue >= -1e-10 && rawValue <= 100 + 1e-10 ? Math.max(0, Math.min(100, rawValue)) : rawValue;
   if (!Number.isFinite(value)) return { status: "invalid", message: "必要倍率を数値精度内で評価できません。" };
-  if (value < PER_RANGE[0] || value > PER_RANGE[1]) return { status: "no-solution", range: PER_RANGE };
+  if (value < PER_RANGE[0] || value > PER_RANGE[1]) return { status: "invalid", message: "目標が倍率の探索端点の数値誤差近傍にあり、範囲内の必要PERを識別できません。" };
   return verifySolution(s, projectUnchecked(s, candidate(s, key, "terminalPER", value)), value);
 }
 export function valuationSensitivity(s: ValuationSettings) {
@@ -192,8 +209,8 @@ export function parseValuationSettings(json: string): { ok: true; settings: Valu
     if (json.length > 200000) throw new Error("large");
     const s: unknown = JSON.parse(json);
     if (!record(s) || s.version !== 1 || s.modelVersion !== VALUATION_MODEL_VERSION || typeof s.label !== "string" || s.label.length > 200 ||
-      typeof s.illustrative !== "boolean" || !["general", "bank", "other"].includes(String(s.companyType)) || !isValuationDate(s.projectionStart) || !(s.knowledgeCutoff === null || isValuationTimestamp(s.knowledgeCutoff)) ||
-      !record(s.earnings) || !["eps", "net-income"].includes(String(s.earnings.route)) || !record(s.scenarios) ||
+      typeof s.illustrative !== "boolean" || typeof s.companyType !== "string" || !["general", "bank", "other"].includes(s.companyType) || !isValuationDate(s.projectionStart) || !(s.knowledgeCutoff === null || isValuationTimestamp(s.knowledgeCutoff)) ||
+      !record(s.earnings) || typeof s.earnings.route !== "string" || !["eps", "net-income"].includes(s.earnings.route) || !record(s.scenarios) ||
       !SCENARIO_KEYS.every((key) => record(s.scenarios) && record(s.scenarios[key]) && ["growth", "dilution", "terminalPER"].every((property) => validValuationField((s.scenarios as Record<string, Record<string, unknown>>)[key][property])))) throw new Error("shape");
     const settings = s as unknown as ValuationSettings;
     if (!valuationFields(settings).every(([, field]) => validValuationField(field))) throw new Error("field");

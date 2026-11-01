@@ -12,6 +12,7 @@ S01共通型は変更しない。実装は `app/lib/reverse-valuation.ts` と `a
 - payoutは[0,1]。`D_t=payout*E_t`を各年末に受取る。現金保持、利息0、再投資なし、税/費用0。配当は将来の**計算値**で、過去の観測配当ではない。
 - `sale=E_H*terminalPER`、`dividends=sum(D_t,t=1..H)`、`wealth=sale+dividends`、`totalReturn=wealth/P0-1`、`annualReturn=(wealth/P0)^(1/H)-1`。年率は終端総資産CAGRでIRRではない。W=0なら年率-100%。targetAnnualReturnは-1以上で、成長率の>-1とは別。
 - 成長率は[-0.9,1]の100回二分法、必要PERは`(P0*(1+target)^H-dividends)/E_H`の解析解を[0,100]だけ採用。範囲外は「探索範囲内の解なし」で全域の解なしを断定しない。PER=0/payout=0/target=-1は全成長率が複数解。どの逆算も順計算し年率差1e-8以内を検算。境界の浮動小数丸めだけPER1e-10倍、成長端点資産の相対1e-12を許容し、範囲へ丸めても同じ検算を要求する。
+- 必要PERでは端点資産W0=B、W100=B+100E_Hを先に評価。丸め誤差の一次的な目安を `δW=8ε(H+1)W100 + 8εH(1+c)W*`（ε=Number.EPSILON、c=max(1,|r|)/(1+r)）とする。係数8は各年の演算とpowの丸めへの保守的な余裕で、厳密な数学的誤差保証ではない。r=-1はW*=0が厳密なので第2項を0にし、極小の1+rの条件数は目標資産項だけに適用する。非有限のδWはinvalid。目標が端点区間からδWより確実に外ならno-solution、近傍で100E_H<=δWなら倍率全域を数値的に識別できずinvalid。幅が識別可能でも解析値が既存の境界丸め許容を越え、目標が端点の誤差近傍にある場合はinvalid。δWで探索範囲を広げたり、任意の倍率を解として選ばない。
 - 全入力・途中のNI/株数/EPS/配当・出力・探索端点の有限性を確認。EPSやNI/株数のunderflow、overflowを数値エラーにする。入力不正/適用不可/数値評価不能を正常値で置き換えない。
 
 ## フィールド単位の由来
@@ -54,7 +55,7 @@ S01共通型は変更しない。実装は `app/lib/reverse-valuation.ts` と `a
 - `solveRequiredGrowth` / `solveRequiredPER`：solved（値・検算値・残差）、no-solution（探索範囲）、multiple（範囲）、invalid（理由）。後3者に偽の数値を付けない。
 - `valuationSensitivity`：基本シナリオの他条件を固定した成長×倍率の決定論的な感度表。実績分布や確率ではない。
 - `valuationFields`、`validateValuation`：入力一覧と意味・適用条件の確認。
-- `parseValuationSettings(json)`：20万文字以下（ファイル読込は200KB以下）、version=1、modelVersion=`eps-cash-per-v1`と全フィールドの有限数/構造/メタデータを検証。構造が有効で数値の意味や基準が不適合の場合は読込可能だが計算不可。
+- `parseValuationSettings(json)`：20万文字以下（ファイル読込は200KB以下）、version=1、modelVersion=`eps-cash-per-v1`と全フィールドの有限数/構造/メタデータを検証。origin/unit/companyType/route等のenumは文字列型と値を厳密に検証し、配列・オブジェクト・数値から変換しない。構造が有効で数値の意味や基準が不適合の場合は読込可能だが計算不可。会計期間の一致はkind/start/endの意味で判定し、JSONキー順に依存しない。
 - `serializeValuationSettings(settings)`：同じスキーマを検証してJSON化。結果は保存せず再計算。各scenarioのgrowth/dilution/terminalPERにも独立provenanceを保持。
 - v1の正式スキーマでは**knowledgeCutoffキーが必須**（manualのみならnull）。作業途中の非公開JSONに互換保証はない。未知版やキー欠落を勝手に現行として補完しない。変更が必要なら新versionまたは明示的移行を追加する。
 - 画面は明示操作でlocalStorageキー`sa:valuation:v1`へ保存/読込、JSON貼付/ファイル読込/ダウンロードを提供。自動保存・同期・台帳接続なし。

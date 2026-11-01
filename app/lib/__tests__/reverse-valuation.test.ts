@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   demoValuationSettings, GROWTH_RANGE, parseValuationSettings, PER_RANGE, projectValuation, serializeValuationSettings,
-  solveRequiredGrowth, solveRequiredPER, valuationSensitivity, type ValuationProjection, type ValuationSettings,
+  solveRequiredGrowth, solveRequiredPER, valuationFields, valuationSensitivity, type ValuationProjection, type ValuationSettings,
 } from "../reverse-valuation";
 import { overrideValuationField, type ValuationField } from "../valuation-provenance";
 
@@ -155,4 +155,107 @@ test("逆算評価: 観測値の上書きは元の値・公開日時・基準・
   s.price = overrideValuationField(s.price, 1700, "2026-10-30T01:00:00Z", "再入力");
   assert.equal(s.price.overriddenObservation?.value, 1500); assert.equal(s.price.overriddenObservation?.provenance.observation?.revisionId, "release-v1");
   const parsed = parseValuationSettings(serializeValuationSettings(s)); assert.equal(parsed.ok, true); if (parsed.ok) assert.deepEqual(parsed.settings.price, s.price);
+});
+
+// Independent recurrence/log formula: do not reuse production projection or inverse helpers.
+function independentAnnual(s: ValuationSettings, per: number): number {
+  assert.equal(s.earnings.route, "eps");
+  if (s.earnings.route !== "eps") throw new Error("EPS fixture required");
+  let eps = s.earnings.eps.value, dividends = 0;
+  for (let year = 0; year < s.horizon.value; year++) {
+    eps *= 1 + s.scenarios.base.growth.value;
+    dividends += s.payout.value * eps;
+  }
+  const wealth = dividends + eps * per;
+  return wealth === 0 ? -1 : Math.expm1(Math.log(wealth / s.price.value) / s.horizon.value);
+}
+test("逆算評価: 全入力のorigin配列で公開時点ゲートを回避できない", () => {
+  for (const origin of ["observed", "derived"] as const) {
+    const s = flat();
+    for (const [, field] of valuationFields(s)) {
+      const original = field.provenance;
+      field.provenance = { ...observed(field, "2027-01-01T00:00:00Z").provenance, origin: [origin] as unknown as "observed" };
+      assert.equal(parseValuationSettings(JSON.stringify(s)).ok, false);
+      assert.equal(projectValuation(s).ok, false);
+      assert.equal(solveRequiredGrowth(s).status, "invalid");
+      assert.equal(solveRequiredPER(s).status, "invalid");
+      field.provenance = original;
+    }
+  }
+});
+test("逆算評価: JSONのenumは文字列のみ、配列・オブジェクト・数値・nullを拒否", () => {
+  const slots: [string[], string, boolean][] = [
+    [["companyType"], "general", false], [["earnings", "route"], "eps", false],
+    [["price", "provenance", "origin"], "manual", false], [["price", "provenance", "unit"], "currency/share", false],
+    [["price", "provenance", "priceBasis"], "unadjusted", true],
+    [["earnings", "eps", "provenance", "reportingScope"], "consolidated", true],
+    [["earnings", "eps", "provenance", "accountingPeriod", "kind"], "annual", false],
+  ];
+  for (const [path, valid, nullable] of slots) {
+    for (const bad of [[valid], { value: valid }, 1, true, ...(nullable ? [] : [null])]) {
+      const raw = JSON.parse(serializeValuationSettings(flat()));
+      let parent = raw;
+      for (const key of path.slice(0, -1)) parent = parent[key];
+      parent[path[path.length - 1]] = bad;
+      assert.equal(parseValuationSettings(JSON.stringify(raw)).ok, false, `${path.join(".")}: ${JSON.stringify(bad)}`);
+    }
+  }
+  const derived = flat(); derived.price.provenance.origin = "derived";
+  assert.equal(parseValuationSettings(JSON.stringify(derived)).ok, false);
+  derived.price.provenance.derivation = { formula: "input", inputFields: ["source"] };
+  const parsed = parseValuationSettings(JSON.stringify(derived)); assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(projectValuation(parsed.settings).ok, false); // Missing release/cutoff still blocks a valid derived shape.
+});
+test("逆算評価: NI/株数の同一会計期間はJSONキー順に依存しない", () => {
+  const s = income(); if (s.earnings.route !== "net-income") throw new Error();
+  s.earnings.shares.provenance.accountingPeriod = { end: "2026-03-31", start: "2025-04-01", kind: "annual" };
+  const parsed = parseValuationSettings(JSON.stringify(s)); assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(project(parsed.settings).annualReturn, 0);
+  for (const period of [{ kind: "annual" as const, start: "2025-04-02", end: "2026-03-31" }, { kind: "annual" as const, start: "2025-04-01", end: "2026-04-01" }]) {
+    s.earnings.shares.provenance.accountingPeriod = period;
+    assert.equal(parseValuationSettings(JSON.stringify(s)).ok, true);
+    assert.equal(projectValuation(s).ok, false);
+  }
+});
+test("逆算評価: 配当との相殺でPER全域を識別不能なら解なしと区別", () => {
+  const s = flat(); s.horizon.value = 30; s.scenarios.base.growth.value = -0.9; s.payout.value = 0.2;
+  const low = independentAnnual(s, 0), high = independentAnnual(s, 100);
+  assert.equal(low, high); close(low, -0.1951964669677997);
+  for (const target of [independentAnnual(s, 15), -0.1951964669677997]) {
+    s.targetAnnualReturn.value = target;
+    const result = solveRequiredPER(s); assert.equal(result.status, "invalid");
+    if (result.status === "invalid") assert.match(result.message, /終端EPS.*識別/);
+  }
+  for (const target of [low - 0.01, high + 0.01]) {
+    s.targetAnnualReturn.value = target;
+    assert.deepEqual(solveRequiredPER(s), { status: "no-solution", range: PER_RANGE });
+  }
+});
+test("逆算評価: 独立式の通常解・PER端点・近い低感度でも識別可能な対照", () => {
+  for (const per of [0, 15, 100]) {
+    const s = demoValuationSettings(); s.targetAnnualReturn.value = independentAnnual(s, per);
+    const result = solveRequiredPER(s); assert.equal(result.status, "solved");
+    if (result.status === "solved") { close(result.value, per); assert.ok(Math.abs(independentAnnual(s, result.value) - s.targetAnnualReturn.value) <= 1e-8); }
+  }
+  const s = flat(); s.horizon.value = 30; s.scenarios.base.growth.value = -0.6; s.payout.value = 0.2;
+  assert.ok(independentAnnual(s, 100) > independentAnnual(s, 0));
+  s.targetAnnualReturn.value = independentAnnual(s, 15);
+  const result = solveRequiredPER(s); assert.equal(result.status, "solved");
+  if (result.status === "solved") { close(result.value, 15, 1e-4); assert.ok(Math.abs(independentAnnual(s, result.value) - s.targetAnnualReturn.value) <= 1e-8); }
+});
+test("逆算評価: PER逆算のgross0・極小gross・年率0・非有限端点を明示", () => {
+  const s = flat(); s.targetAnnualReturn.value = -1;
+  const zero = solveRequiredPER(s); assert.equal(zero.status, "solved"); if (zero.status === "solved") assert.equal(zero.value, 0);
+  s.scenarios.base.terminalPER.value = 0;
+  assert.deepEqual(solveRequiredGrowth(s), { status: "multiple", range: GROWTH_RANGE });
+  s.targetAnnualReturn.value = 0;
+  const neutral = solveRequiredPER(s); assert.equal(neutral.status, "solved"); if (neutral.status === "solved") close(neutral.value, 15);
+  s.horizon.value = 1; s.targetAnnualReturn.value = -1 + Number.EPSILON; s.payout.value = 0.2;
+  assert.equal(solveRequiredPER(s).status, "no-solution");
+  s.payout.value = 0;
+  const tinyGross = solveRequiredPER(s); assert.equal(tinyGross.status, "solved");
+  if (tinyGross.status === "solved") assert.ok(Math.abs(independentAnnual(s, tinyGross.value) - s.targetAnnualReturn.value) <= 1e-8);
+  s.price.value = 1e307; if (s.earnings.route === "eps") s.earnings.eps.value = 1e307;
+  const overflow = solveRequiredPER(s); assert.equal(overflow.status, "invalid");
+  if (overflow.status === "invalid") assert.match(overflow.message, /有限数/);
 });

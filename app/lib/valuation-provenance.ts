@@ -29,8 +29,8 @@ const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const nullableText = (v: unknown) => v === null || (typeof v === "string" && v.trim().length > 0 && v.length <= 200);
 export const isValuationTimestamp = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v) && isValuationDate(v.slice(0, 10)) && Number.isFinite(Date.parse(v));
 export function validValuationProvenance(v: unknown): v is ValuationProvenance {
-  if (!object(v) || !["manual", "observed", "derived"].includes(String(v.origin)) ||
-    !["currency/share", "million-currency", "million-shares", "ratio", "years", "multiple"].includes(String(v.unit)) ||
+  if (!object(v) || typeof v.origin !== "string" || !["manual", "observed", "derived"].includes(v.origin) ||
+    typeof v.unit !== "string" || !["currency/share", "million-currency", "million-shares", "ratio", "years", "multiple"].includes(v.unit) ||
     !isValuationDate(v.referenceDate) || !nullableText(v.currency) ||
     ![null, "consolidated", "standalone"].includes(v.reportingScope as null) ||
     !nullableText(v.accountingStandard) || !nullableText(v.splitBasis) || !nullableText(v.shareClass) ||
