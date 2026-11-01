@@ -20,8 +20,8 @@
 |---|---|---|---|---|---|---|
 | S01 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s01、独立gpt-6-astra xhigh / /root/s01_review | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b、検証前提55bb6f9 | d37c96defb84e01b2e60024c866c9a0de5a96386（本体cb3a903） | 336tests/lint/build・desktop/narrow・独立70境界ケース/実動完了。P3文言をd37c96dで解消し監督diff確認。機能の統合はR01 |
 | S02 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d→da29b88 | 92e91de128aaa3aa4a1d9e8c0654ca34d593fc43（取得基盤e6b3929、テスト型補正5463b71） | lint0errors/347tests/build成功、8制御/実配信desktop/narrow。監督13独立検算成功、画像確認。R01正式レビュー・P3目盛り改善待ち |
-| S03 | 実行中 | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de | — | S02を継承、統計契約案を監督確認して実装 |
-| S04 | 未着手 | sol xhigh | 未割当 | S03受入れ後 | — | S03依存 |
+| S03 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de→5463b71 | f3248f4c1c2351a0183d7d80201ce9fbba876f89 | 359tests/lint/build・実配信desktop/narrow・親16検算成功、R01で正式独立レビュー |
+| S04 | 実行中 | gpt-6.1-sol xhigh / /root/s04 | C:/Users/hikar/.codex/worktrees/dv-s04-policies/stock-analysis / codex/dv-s04-policies | f3248f4 | — | 資金/執行/期限/欠損の契約案を監督確認して実装、正式レビューはR01 |
 | R01 | 未着手 | astra xhigh | 独立レビュー専用 | S04完成後 | — | 監督がS01〜S04を統合 |
 | S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
@@ -34,7 +34,7 @@
 ## 検証・資源
 
 - 各worktreeの.next、サーバーポートを分離。S01=3211。統合確認=3210を予定。
-- ブラウザ操作権（最新）: S03/port3213。S07/S08は監督へ要求してから。S07/S08初候補のserverは終了、独立reviewerは未起動。S01のdevは3211/session41446（終了未確認）、担当外サーバー操作禁止。
+- ブラウザ操作権は末尾の最新チェックポイントを参照。担当ごとの割当と返却を記録する。S01のdevは3211/session41446（終了未確認）、担当外サーバー操作禁止。
 - verifyスキル読了。実ブラウザでdesktop/narrow、適用する読込・空・エラー・resize・cleanup・zoom/pan・品質表示を確認。
 - 必須コマンドはlint/test/build。担当の完成コミットの証跡を点検し、統合で変更した最終状態で再実行。
 - S01共通契約、S05保存仕様、R01、R02は実装担当以外のAstraによるレビューを受ける。
@@ -140,3 +140,21 @@ ASTRA-SUPERVISOR.mdと本記録を読み、get_goal、Gitの各HEADとstatus、c
 
 - S08修正担当/root/s08_fixをSol xhigh/forkなしで割当、dv-s08-valuation/416ae20を再利用。P2-3は端点資産差と浮動小数点誤差尺度を比べ数値識別不能をinvalid、誤差尺度より確実な範囲外だけno-solutionにする案を承認。独立担当/root/s08_reviewで修正後再確認。
 - S03親独立12検算は成功。数値境界（21本の1e-300→21本の1e300）でready/complete1に対しterminal.n0と分位NaNを確認したため、全結果を明示的な数値範囲エラーにし分母の黙示除外とchart非有限値を防ぐよう指示。原本tmp-review/s03-supervisor-independent.mjsが再現証跡。
+
+### S04引渡しで確認する設計論点（未実装・最終契約は担当案を確認）
+
+- 比較基準は判断終値時点の同じ仮想資本/100%保有。株数はV/C_dで決め、全方針が共通に次の寄りまでの窓リスクを負う。保有の過去購入費用を再計上しない。
+- 縮小/現金化は事前指定の株数割合で翌約定可能寄りへ、再参入は判断日に固定した閾値/待機期限/割合と当該時点までの終値で判定して次の寄りへ。R=1や最終日に成立した条件で架空の次日約定を作らない。
+- 終端清算の時点と費用は全方針で同じ。現金金利/税/配当/株式分割価格の扱いを明示し、金額/株数/売買代金/費用の資本保存を独立検算する。
+- 比較不能のOHLC/出来高・無取引・打切りは同じケース集合で理由と件数を示し、都合の良い方針だけ標本を変えない。S05用の凍結結果は対象群ID、条件ID、asOf/実基準日、H/k/R、選定/費用/執行版を保持する。
+- S03の数値範囲ガード後に親16独立検算成功。最終画面ではリサイズ前の表示範囲を保持する補正も確認し、359tests/build151pages/全対象pageerror0。自server3213とbrowserを終了・専有権返却。完成commitを照合してS04へ渡す。
+- 現ブラウザ専有権は/root/s08_fix、port3218。修正後360tests/lint/buildが全成功、独立288逆算条件でも範囲内由来のno-solution誤判定0。UI確認後に完成commitと独立再レビューへ。次の画面枠はS07(port3217)、その後S08独立review(port3298)。
+- S07は25境界/独立Decimal/資金保存テスト成功。共通倍率再利用で通常500経路×360月×12条件を27.3→18.1秒へ短縮し、最適化前後の全レポートJSON一致。上限性能・進捗/中止・全必須checksを継続中。
+
+## 2026-11-01 未完了工程からの再開
+
+専用作業場所とGitを照合。S03は5463b71と未コミットの完成差分、S07はc5e3957と精度修正差分、S08は416ae20と3件のレビュー修正差分の状態。継続目標を引継ぎ、元の3担当を再起動した。S03は最終lint 0 errors/268既存warnings、359tests、build、10/31の実画面証跡あり。S07の上限試算は147.08秒で全24000経路完走、進捗600回、初回599ms。361tests成功、build済み。scratchスクリプトを対象にしたlintの4エラーを修正し再検査する。S08は最終360tests/lint/build済みで、port3218を専有して実画面確認。次はS07へ返却する。
+
+- 利用上限表示で3担当が終了した後、15:00 JST時点のordinaryUsageAllowed=trueを照合し、S07/S08の担当を再開。S08のUI確認は検証スクリプトのalert複数一致で中断していたため、製品メッセージへ対象を絞る。S08が3218を専有。
+- S03は検証済み9ファイルを監督がローカルコミットf3248f4c1c2351a0183d7d80201ce9fbba876f89に保存し、cleanを確認。検証結果・契約・差分を照合してS04への引渡しを受け入れた。正式独立レビューと統合はR01。S04専用worktree作成operation c26bc360-ba9d-47ce-8b7c-8b68ad332cabを開始。
+- S04 worktree作成完了、基点f3248f4/専用branch/cleanを照合。/root/s04をgpt-6.1-sol xhigh（forkなし）で割当、port3214。先に同じ資本・経路・保有株数・翌寄り/終端費用・未知の約定の契約を照合する。S07/S08修正の既存担当も同時実行中。
