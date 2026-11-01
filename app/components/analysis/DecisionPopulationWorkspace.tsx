@@ -99,6 +99,7 @@ export default function DecisionPopulationWorkspace() {
   return <div className="min-h-screen bg-slate-50 text-slate-900">
     <main className="mx-auto max-w-5xl space-y-5 px-4 py-6">
       <Link className="text-sm text-blue-700 underline" href={context ? decisionHref(context) : "/decision"}>判断の入口・共通条件へ戻る</Link>
+      <p className="text-sm"><Link className="text-blue-700 underline" href={context ? decisionHref(context, "/decision/paths") : "/decision/paths"}>類似局面の経路と残り期間を比較する</Link></p>
       <header><p className="text-sm text-blue-700">口座・ウォッチリストの登録不要</p><h1 className="mt-2 text-2xl font-bold">比較母集団と現在地</h1><p className="mt-3 text-sm leading-7 text-slate-600">同じ値でも、同銘柄の過去と同時点の銘柄群では順位が変わります。ここで測るのは現在状態の珍しさで、将来の上昇確率ではありません。</p></header>
       <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-4">
         <input type="hidden" name="v" value="1" /><input type="hidden" name="horizon" value={values.horizon ?? "10"} />
