@@ -162,3 +162,24 @@ test("seeded model golden values retain shortages and quantiles on a fixed 24-mo
   const shocks = planningShocks(0, 2, 3);
   [1.6264323079191505, 1.0509958430290807, -1.1843874013082385, -0.5844050185461717, -1.0935254739311109, 1.3675690837531533].forEach((v, i) => close(shocks[i], v, 1e-12));
 });
+
+test("assumption ids reject arrays, nonstrings, duplicates and missing entries; order is unrestricted", () => {
+  const raw = () => JSON.parse(exportGoalPlanningConfig(config())) as { assumptions: Record<string, unknown>[] };
+  for (const id of [["base"], [], { value: "base" }, { toString: null, valueOf: null }, null, 1, true]) {
+    const c = raw(); c.assumptions[0].id = id;
+    assert.ok(validateGoalPlanningConfig(c).some((error) => error.includes("前提id")));
+    assert.throws(() => importGoalPlanningConfig(JSON.stringify(c)), /前提id/);
+  }
+  const allArrays = raw(); allArrays.assumptions.forEach((a) => { a.id = ["base"]; });
+  assert.throws(() => importGoalPlanningConfig(JSON.stringify(allArrays)), /前提id/);
+  const duplicate = raw(); duplicate.assumptions[1].id = "base";
+  assert.throws(() => importGoalPlanningConfig(JSON.stringify(duplicate)), /前提id/);
+  const missing = raw(); missing.assumptions.pop();
+  assert.throws(() => importGoalPlanningConfig(JSON.stringify(missing)), /3前提/);
+  const reordered = config(); reordered.assumptions.reverse();
+  const imported = importGoalPlanningConfig(exportGoalPlanningConfig(reordered));
+  assert.deepEqual(imported.assumptions.map((a) => a.id), ["favorable", "adverse", "base"]);
+  const report = evaluateGoalPlanning(imported);
+  assert.equal(new Set(report.comparisons.map((r) => r.id)).size, 12);
+  assert.equal(report.comparisons.filter((r) => r.id === "current-base").length, 1);
+});

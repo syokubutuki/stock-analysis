@@ -136,16 +136,17 @@ export function validateGoalPlanningConfig(value: unknown): string[] {
   }
   if (!Array.isArray(value.assumptions) || value.assumptions.length !== 3) errors.push("基本・不利・有利の3前提が必要です。");
   else {
-    const ids = new Set<unknown>();
+    const ids = new Set<string>();
     value.assumptions.forEach((a) => {
       if (!record(a)) { errors.push("前提の形式が不正です。"); return; }
-      if (!["base", "adverse", "favorable"].includes(String(a.id)) || ids.has(a.id)) errors.push("前提idはbase/adverse/favorableを1つずつ指定してください。");
-      ids.add(a.id);
+      if (typeof a.id !== "string" || !["base", "adverse", "favorable"].includes(a.id) || ids.has(a.id)) errors.push("前提idは文字列base/adverse/favorableを1つずつ指定してください。");
+      if (typeof a.id === "string") ids.add(a.id);
+      const label = typeof a.id === "string" ? a.id : "不正な前提";
       for (const [key, max] of [["stockReturn", 10], ["cashReturn", 10], ["inflation", 1]] as const) {
-        num(a[key], -1, max, `${a.id} ${key}`);
-        if (a[key] === -1) errors.push(`${a.id} ${key} は -1 より大きくしてください。`);
+        num(a[key], -1, max, `${label} ${key}`);
+        if (a[key] === -1) errors.push(`${label} ${key} は -1 より大きくしてください。`);
       }
-      num(a.stockVolatility, 0, 3, `${a.id} 年率ボラ`);
+      num(a.stockVolatility, 0, 3, `${label} 年率ボラ`);
     });
   }
   return errors;
