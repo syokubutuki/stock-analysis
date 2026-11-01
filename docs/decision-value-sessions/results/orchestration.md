@@ -25,9 +25,9 @@
 | R01 | 未着手 | astra xhigh | 独立レビュー専用 | S04完成後 | — | 監督がS01〜S04を統合 |
 | S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
-| S07 | 修正中 | gpt-6.1-sol xhigh / /root/s07_resume、独立gpt-6-astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | c5e3957983dff1e7d60bfc4681c96e501c88832f | 初候補の必須checks/画面検証済み、独立P2の2件修正中。共通入口はR02 |
-| S08 | 修正中 | gpt-6.1-sol xhigh / /root/s08_fix、独立gpt-6-astra xhigh / /root/s08_review | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d→da29b88 | 416ae2032edb48c15edc5a90a1f4ff241e66e490 | 初候補lint/test354/buildと実画面完了。独立P2の3件修正・再確認後S09へ |
-| S09 | 未着手 | sol xhigh | 未割当 | S08受入れ後 | — | 外部データ権限を調査、ライブ未取得を区別 |
+| S07 | レビュー待ち | gpt-6.1-sol xhigh / /root/s07_resume、独立gpt-6-astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | 9876fa7359c1b6067f109fa3537de47852affb5b（初候補c5e3957、ID補正b4241eb） | 2件修正、361tests/lint/build/実画面完了。独立再レビュー中 |
+| S08 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s08_fix、独立gpt-6-astra xhigh / /root/s08_review | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d→da29b88 | 7af6ed1c98fa12d3369983b2bfb3f65c20dc3871（初候補416ae20、P2修正f76eace） | 初回P2・追加P3解消。361tests/lint/build、最終独立540条件・1440/390実動成功。S09/R02へ |
+| S09 | 実行中 | gpt-6.1-sol xhigh / /root/s09 | C:/Users/hikar/.codex/worktrees/dv-s09-fundamentals/stock-analysis / codex/dv-s09-fundamentals | 7af6ed1 | — | SEC米国開示のserver境界、CSV/JSON、S08観測取込。時点契約案を監督確認 |
 | S10 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 時点構成・終端データ権限を調査 |
 | R02 | 未着手 | astra xhigh | 独立レビュー専用 | 最終統合候補 | — | S06→S07→S09(S08含む)→S10統合、最終候補レビュー・必須検証 |
 
@@ -158,3 +158,21 @@ ASTRA-SUPERVISOR.mdと本記録を読み、get_goal、Gitの各HEADとstatus、c
 - 利用上限表示で3担当が終了した後、15:00 JST時点のordinaryUsageAllowed=trueを照合し、S07/S08の担当を再開。S08のUI確認は検証スクリプトのalert複数一致で中断していたため、製品メッセージへ対象を絞る。S08が3218を専有。
 - S03は検証済み9ファイルを監督がローカルコミットf3248f4c1c2351a0183d7d80201ce9fbba876f89に保存し、cleanを確認。検証結果・契約・差分を照合してS04への引渡しを受け入れた。正式独立レビューと統合はR01。S04専用worktree作成operation c26bc360-ba9d-47ce-8b7c-8b68ad332cabを開始。
 - S04 worktree作成完了、基点f3248f4/専用branch/cleanを照合。/root/s04をgpt-6.1-sol xhigh（forkなし）で割当、port3214。先に同じ資本・経路・保有株数・翌寄り/終端費用・未知の約定の契約を照合する。S07/S08修正の既存担当も同時実行中。
+- S04契約承認。判断終値で資本100万（銘柄表示通貨）と保有株数を確定、翌有効寄りまで同じgapを負う。再参入は事前の条件/受付期限/現金割合で判断し次の有効寄り、末日以後は執行不可。全方針の同一終端/同率費用/共通計算可能分母、無出来高・欠損・未執行・打切りを別表示。凍結IDは結果に使った価格/出来高/通貨/版も区別する。
+- S08修正f76eace3bcf7e555c18aff7385752740205b859dの差分6ファイル/clean/祖先関係を照合。修正UI JSON拒否・キー順・PER識別不能/範囲外・未来時点拒否・resize/remountを1440/390で確認。pageerror0、既存Insights404のみ。自server3218/PID17880終了。ブラウザ権をS07(port3217)へ渡した。
+- S08専用独立review作業場所をf76eace detached/cleanへ切替、/root/s08_reviewへ再レビューを割当。S07がブラウザを返すまで静的/数値を確認する。S08受入れ・S09着手は独立判定後。
+
+### S05/S06へ引き継ぐ時点条件
+
+R01の保存対象を確定するときは、サーバーで受け付けた時刻、予測の起点となる最終観測、最初に採点する将来足を別に保持する。過去asOfの再現を今日サーバーへ送った事例や、当日にすでに寄り付きが観測できた事例は、サーバー保存されたというだけでは前向き集計に含められない。日足しかない場合の保守的な境界、欠測で順序を立証できない場合の扱いを実装前に確認する。S03の終端経験分位と平均推定の信頼区間は別の対象なので、S06で将来の値の被覆率を採点する際に混用しない。
+
+### 2026-11-01 夜の再開
+
+- S04はS03/compare導線、資金計算、画面/guide/チャートを実装中。終端引けは正の出来高と整合する高/安/終値、寄りはさらに有効始値が必要。寄り未執行で残株がある事例も全方針で同一終端清算。閾値の浮動小数点境界、平坦29での偽下落、価格APIの調整有無、キー順とデータ識別を監督指示。
+- S07は画面/サーバー3217終了、長期等価0/8と真の2マイクロ円不足8/8、Worker取消/再計算/進捗・離脱、desktop/narrow、pageerror0を確認。361tests/lint0errors/268warnings/build成功。IDの修正b4241eb30975ecac873a38972b2d93728738306fは保存済み。高精度計算の目的別コミット受領後に独立Astraで再確認する。
+- S08のP2 3件の独立追試は成功。追加P3の全損目標/微小正配当を監督が修正し、7af6ed1c98fa12d3369983b2bfb3f65c20dc3871で保存、clean。対象25tests/全361tests、lint0errors/268warnings、build150pages。S08独立作業場所をこのcommitへ切り替え、同担当/root/s08_reviewにport3298のbrowser専有権を付与。最終画面確認とP3追試後に判定する。
+- S07の高精度修正9876fa7359c1b6067f109fa3537de47852affb5b/cleanを照合。元の独立担当/root/s07_reviewを専用dv-review-s01の同commitで再開、ブラウザ専有port3291を割当。
+- S08最終7af6ed1が独立レビューを通過。初回3P2と追加P3を解消、540数値条件・1440/390実動確認、port3298返却。監督受入れ・S09へ引渡し。S09専用worktree作成operation 22ba2d30-ff52-4c7a-a251-97ef8e80a27f。大きな日本語設定の書出しとファイル再読込の容量差をS09で修正する。
+- S04の資金・執行・境界28件の監督独立検算に成功（原本tmp-review/s04-supervisor-independent.mjs）。実装者の完成候補で改めて確認する。
+- S09 worktree/専用branch/基点7af6ed1/cleanを確認し/root/s09 Sol xhighへ割り当てた。port3219、実データの契約はなし/SECは公開APIに実接続、ユーザーファイルはクライアント内解析。時点・単位・出典の契約を確認してから実装する。
+- S07再レビューの追加反例を確認。初期100円/現金年率1%/インフレ0/12月/名目支出101.000001円では数学上の不足は判定境界1マイクロ円だが、現修正版は全経路不足扱い。上下の隣接例は正しい。絶対誤差が小さくても境界と誤差範囲が交差する際に不足割合を断定しない修正を検討する。現在S07は受入れ保留、独立担当は他の点検と画面確認を継続。
