@@ -68,7 +68,7 @@ export default function DecisionPathsWorkspace() {
     const next = readState(); setState(next); setValues(next.values);
   };
   return <div className="min-h-screen bg-slate-50 text-slate-900"><main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
-    <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={context ? decisionHref(context) : "/decision"}>判断の入口へ</Link><Link href={context ? decisionHref(context, "/decision/population") : "/decision/population"}>比較母集団と現在地へ</Link></nav>
+    <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={context ? decisionHref(context) : "/decision"}>判断の入口へ</Link><Link href={context ? decisionHref(context, "/decision/population") : "/decision/population"}>比較母集団と現在地へ</Link>{context && <Link href={`${decisionHref(context, "/decision/compare")}&condition=${state.condition}&upperPct=${state.upperPct}`}>同じ残り期間で保有・縮小・待機を比べる</Link>}</nav>
     <header><p className="text-sm text-blue-700">同じ銘柄の過去・口座登録不要</p><h1 className="mt-2 text-2xl font-bold">類似局面の経路と残り期間</h1><p className="mt-3 text-sm leading-7 text-slate-600">今までの状態が似ていた時点を選び、その後の値動きを無条件と比べます。経験的なばらつき、推定の誤差、比較条件の違いを分けて読みます。</p></header>
     <form onSubmit={submit} className={box}><input type="hidden" name="v" value="1" /><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <label className="text-sm">銘柄コード<input name="ticker" className={inputClass} value={values.ticker ?? ""} onChange={(e) => set("ticker", e.target.value)} required /></label>
