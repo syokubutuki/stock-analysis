@@ -11,6 +11,10 @@ import { getCached, putCached, DEFAULT_TTL_MS } from "./price-cache";
 export interface UniStock {
   prices: PricePoint[];
   name: string;
+  dataQuality?: StockData["dataQuality"];
+  /** Browser receipt/cache-write time, NOT provider freshness or a PIT timestamp. */
+  browserCachedAt?: number;
+  cacheSource?: "memory" | "indexeddb" | "network";
   error?: string;
 }
 
@@ -30,27 +34,33 @@ async function fetchOne(
   ttlMs = DEFAULT_TTL_MS,
   forceRefresh = false,
 ): Promise<{ stock: UniStock; cached: boolean }> {
+  if (signal?.aborted) return { stock: { prices: [], name: ticker, error: "中断" }, cached: false };
   // L1: メモリ
   if (!forceRefresh) {
     const mem = cache.get(ticker);
-    if (mem) return { stock: mem, cached: true };
+    const age = mem?.browserCachedAt === undefined ? NaN : Date.now() - mem.browserCachedAt;
+    if (mem && Number.isFinite(ttlMs) && ttlMs >= 0 && Number.isFinite(age) && age >= 0 && age <= ttlMs) return { stock: { ...mem, cacheSource: "memory" }, cached: true };
+    cache.delete(ticker);
     // L2: IndexedDB(永続)
     const idb = await getCached(ticker, ttlMs);
+    if (signal?.aborted) return { stock: { prices: [], name: ticker, error: "中断" }, cached: false };
     if (idb) {
-      const stock: UniStock = { prices: idb.prices, name: idb.name };
+      const stock: UniStock = { prices: idb.prices, name: idb.name, dataQuality: idb.dataQuality, browserCachedAt: idb.fetchedAt, cacheSource: "indexeddb" };
       cache.set(ticker, stock);
       return { stock, cached: true };
     }
   }
   // L3: /api/stock。サーバー側の共有キャッシュ命中時は Yahoo を叩かない。
+  if (signal?.aborted) return { stock: { prices: [], name: ticker, error: "中断" }, cached: false };
   try {
     const res = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&range=10y`, { signal });
     const json = (await res.json()) as StockData & { error?: string };
     if (!res.ok) return { stock: { prices: [], name: ticker, error: json.error || "取得失敗" }, cached: false };
-    const stock: UniStock = { prices: json.prices ?? [], name: json.name ?? ticker };
-    cache.set(ticker, stock);
+    if (!Array.isArray(json.prices)) return { stock: { prices: [], name: ticker, error: "価格形式が不正" }, cached: false };
+    const stock: UniStock = { prices: json.prices, name: json.name ?? ticker, dataQuality: json.dataQuality, browserCachedAt: Date.now(), cacheSource: "network" };
+    if (!signal?.aborted && stock.prices.length > 0) cache.set(ticker, stock);
     // write-through(await しない: 描画をブロックしない)
-    if (stock.prices.length > 0) void putCached(ticker, stock.name, stock.prices, json.dataQuality);
+    if (!signal?.aborted && stock.prices.length > 0) void putCached(ticker, stock.name, stock.prices, json.dataQuality);
     return { stock, cached: false };
   } catch {
     if (signal?.aborted) return { stock: { prices: [], name: ticker, error: "中断" }, cached: false };

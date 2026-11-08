@@ -208,7 +208,7 @@ export default function CrossSectionalEdgeChart({ tickers, pricesByTicker, names
         <div className="flex flex-wrap items-center gap-2">
           <textarea
             value={pasteRaw} onChange={(e) => setPasteRaw(e.target.value)}
-            placeholder="7203.T 6758.T 9984 ... (空白/カンマ/改行区切り・4桁は.T補完・廃止銘柄を含めれば point-in-time が効く)"
+            placeholder="7203.T 6758.T 9984 ... (空白/カンマ/改行区切り・4桁は.T補完・取得期間を窓として使用)"
             className="flex-1 min-w-[280px] h-16 text-xs border border-gray-300 rounded p-1.5 font-mono"
           />
           <button onClick={() => setPasteTickers(parseTickerList(pasteRaw))} className="px-2 py-1 text-xs rounded bg-blue-600 text-white">
@@ -245,7 +245,7 @@ export default function CrossSectionalEdgeChart({ tickers, pricesByTicker, names
         <span className="font-medium">上位{(quantile * 100).toFixed(0)}%ロング / 下位{(quantile * 100).toFixed(0)}%ショート</span>の
         ダラー中立ブックを作ります。単名では breadth≈1 で頭打ちの小エッジを、多数同時ベットで初めて使える形にする
         ── 基本法則 <span className="font-medium">IR ≈ IC·√BR</span> の実践です。
-        {activeCount >= 30 && <span className="text-green-700">（{activeCount}銘柄＝breadthが十分で、小エッジのICも検出しやすい）</span>}
+        <span className="text-gray-500">（銘柄数だけで検出力は決まりません。相関・観測期間・実効ブレッドスも確認してください）</span>
       </p>
 
       {/* コントロール */}
@@ -296,10 +296,10 @@ export default function CrossSectionalEdgeChart({ tickers, pricesByTicker, names
 
       {/* 生存者バイアス診断(point-in-time) */}
       <div className={`rounded border p-2 text-[11px] ${result.survivorWarn ? "bg-amber-50 border-amber-300 text-amber-800" : "bg-gray-50 border-gray-200 text-gray-600"}`}>
-        <b>在籍(point-in-time):</b> {result.spans.length}銘柄中 {result.nExtendToEnd}銘柄が終端まで生存。
+        <b>データ存在期間（時点構成の代用）:</b> {result.spans.length}銘柄中 {result.nExtendToEnd}銘柄の価格が分析末尾まであります。
         {result.survivorWarn
-          ? " 全銘柄が現存 = 生存者バイアスの可能性。廃止・上場来消滅した銘柄を含めると横断エッジは弱まる方向に補正されます(各銘柄のデータ期間を在籍窓として尊重し、退場後は自動除外しています)。"
-          : " データが途中で終わる銘柄は退場日以降ブックから自動除外(廃止銘柄を正しく扱えています)。"}
+          ? " 全銘柄の価格が末尾まであるため、生存者バイアスの可能性に注意してください。現行の銘柄群を過去へ適用した検証では、当時の構成や欠落銘柄は復元できません。"
+          : " データが途中で終わる銘柄は、その後のブックから除外しています。取得停止・欠損と実際の上場廃止を区別できず、廃止時の最終損益や企業再編を処理した保証はありません。"}
       </div>
 
       {/* 主要指標 */}
@@ -319,8 +319,8 @@ export default function CrossSectionalEdgeChart({ tickers, pricesByTicker, names
         <span className="font-medium">読み方: </span>
         IC={num2(result.icMean)}(t={num2(result.icT)})。
         {result.icT >= 2
-          ? "横断シグナルは統計的に有意です。"
-          : "横断シグナルは有意水準に届いていません。"}
+          ? "素朴なt値が2以上です。実効t・依存・条件探索を含む有効性の確認は別途必要です。"
+          : "素朴なt値は2未満です。これだけで効果がないとは判定できません。"}
         {" "}基本法則の理論IR {num2(result.irTheoretical)} に対し実現シャープ(グロス) {num2(result.sharpeRealizedGross)}
         {Math.abs(irGap) < 0.3 ? "(ほぼ整合)" : irGap < 0 ? "(実現が下振れ=分散不足/相関/執行の摩擦)" : "(実現が上振れ=たまたま or 非独立ベット)"}。
         {" "}<span className="font-medium">
@@ -470,15 +470,15 @@ export default function CrossSectionalEdgeChart({ tickers, pricesByTicker, names
 
         <p className="font-medium text-gray-700 mt-3">4. point-in-time と生存者バイアス(#5)</p>
         <p>
-          各銘柄の在籍期間(既定=データが存在する期間)を窓として尊重し、上場前・退場後はブックに含めません。
-          <span className="font-medium">廃止された銘柄をユニバースに含めれば、その退場日以降は自動的に外れ、生存者バイアスを避けられます</span>。
-          全銘柄が現在まで生きている場合は警告を出します──「勝ち残った銘柄だけ」で測った横断エッジは実際より強く見えるためです。
-          正しい検証には、当時のユニバース構成(時点構成メンバー)と廃止銘柄が要ります。
+          各銘柄のデータが存在する期間を採用窓の近似として使い、その範囲外をブックに含めません。価格の始端・終端は実際の上場・廃止日とは限りません。
+          <span className="font-medium">廃止銘柄の価格を入力しても、それだけで生存者バイアスを解消したことにはなりません</span>。
+          全銘柄の価格が分析末尾まである場合は注意を表示します。これは価格の取得範囲の診断であり、生存者バイアスの有無を確定する検査ではありません。
+          当時のユニバース構成（時点構成メンバー）、欠落銘柄、廃止・倒産・合併の終端損益を含む別途のデータ点検が必要です。
         </p>
 
         <p className="font-medium text-gray-700 mt-3">5. 結果の読み方・活用</p>
         <ul className="list-disc pl-4 space-y-1">
-          <li><span className="font-medium">IC の t 値 ≥ 2</span> で横断シグナルは有意。単名のエッジ検定より遥かに検出力が高い(breadthのおかげ)。</li>
+          <li><span className="font-medium">IC の t 値</span> は記述的な目安です。実効t・標本の依存・条件探索を併せて確認し、固定の閾値や銘柄数だけで有効性を断定しません。</li>
           <li><span className="font-medium">理論IR vs 実現シャープ</span>: 大きく乖離するなら、ベットが独立でない(全銘柄が同じ因子で動く)か、執行摩擦で削れている。</li>
           <li><span className="font-medium">市場β ≈ 0</span> を確認。中立でなければ、成績は横断エッジでなく市場の方向で説明できてしまう。</li>
           <li><span className="font-medium">コスト分岐点</span>が現実の手数料+スプレッドより低いなら、そのシグナルは紙上のエッジ。回転を落とす(週次/月次)か低回転シグナルへ。</li>
@@ -487,7 +487,7 @@ export default function CrossSectionalEdgeChart({ tickers, pricesByTicker, names
         <p className="font-medium text-gray-700 mt-3">6. 注意点・限界</p>
         <ul className="list-disc pl-4 space-y-1">
           <li><span className="font-medium">メガキャップ vs 小型:</span> 大型は裁定が効きエッジ(IC)が小さいが、スプレッドが薄くコスト後も残りやすい。小型は裁定が緩くICが大きく出やすいが、スプレッド・容量の壁が厳しく「コスト分岐 &lt; スプレッド」でエッジが消えることが多い。さらに<span className="font-medium">小型ほど生存者バイアスが深刻</span>(消えた敗者が現構成リストに無い)なので、現構成での高ICは割り引いて見ること。真の検証には廃止銘柄を含む時点構成メンバーが要ります。</li>
-          <li>ウォッチリストは少数(数〜数十銘柄)で、真のクロスセクション(数百〜千)より breadth が小さく検出力も限定的です。銘柄を増やすほど IC の t 値は上がります。</li>
+          <li>ウォッチリストは少数の選択された銘柄群です。銘柄を増やしても、相関や対象の変化によって実効ブレッドス・ICのt値が改善するとは限りません。代表性と観測期間も確認してください。</li>
           <li>ショートには貸株料・逆日歩・規制があり(rakuten-margin参照)、ここでは片道コストの往復近似のみ。実務のショートコストは別途重い。</li>
           <li>容量: リバーサル系は回転が速く、平方根インパクトで容量が小さい。個別の容量は単名の「エッジ容量推定」を各脚に当てて概算してください。</li>
           <li>生存者バイアスの完全な排除には時点構成メンバーと廃止銘柄データが必要で、現状はユーザーが供給した銘柄群のデータ期間で近似しています。</li>

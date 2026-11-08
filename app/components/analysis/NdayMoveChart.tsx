@@ -20,6 +20,7 @@ import NdayMoveDistribution from "./NdayMoveDistribution";
 import NdayMoveTrades from "./NdayMoveTrades";
 import NdayMoveRobustness, { configFromInputs, defaultGridInputs, gridFromInputs, useRobustnessWorker, type GridInputs } from "./NdayMoveRobustness";
 import NdayMoveGuide from "./NdayMoveGuide";
+import EvidenceSummary from "./EvidenceSummary";
 import { Notice, TabButton, buttonClass, inputClass, labelClass, pctPointsSigned, yen } from "./ndayMoveShared";
 
 interface Props {
@@ -318,7 +319,7 @@ export default function NdayMoveChart({ prices, period, ticker, dataQuality }: P
 
   return (
     <div className="space-y-4 text-sm">
-      <p className="text-gray-600">直前 n 営業日の値動きが条件を満たした後に、①実際にどんな値動きが分布していたか、②当時の情報だけで実行できる買いのみの売買の成績、③その成績が過剰適合でないか、を分けて示します。</p>
+      <p className="text-gray-600">直前 n 営業日の値動きが条件を満たした後に、①実際にどんな値動きが分布していたか、②当時の情報に制約した買いのみの遡及売買シミュレーションの成績、③その成績が過剰適合でないか、を分けて示します。</p>
 
       <fieldset className="rounded border border-gray-200 p-3">
         <legend className="px-1 text-xs font-medium">条件（①②③で共通）</legend>
@@ -385,11 +386,23 @@ export default function NdayMoveChart({ prices, period, ticker, dataQuality }: P
         {benchTicker && bench.error && <Notice tone="muted">市場（{benchTicker}）の価格を取得できなかったため、市場の騰落の列は空欄です。</Notice>}
       </div>
 
+      {tab === "dist" && range && distribution && !distribution.error && <EvidenceSummary evidence={{
+        method: "descriptive",
+        statement: "①は条件成立後に観測された終値経路の分布です。将来の売買成績の検証や前向き記録ではありません。",
+        period: { start: prices[range.start].time, end: prices[range.end].time },
+        settingsId: `direction=${condition.direction};n=${condition.lookback};p=${condition.threshold}${condition.unit};trigger=${condition.trigger};H=${horizon};overlapExcluded=${deferred.excludeOverlap};q=${deferred.drawdownPct}`,
+        sample: { count: distribution.counts.complete, unit: "完了イベント", dependence: "同じ相場局面の集中や観測窓の依存が残り、独立件数ではありません" },
+        comparison: "同一分析期間内で条件を計算でき、H日先まで観測できる全起点の無条件分布",
+        limitations: ["期間末尾でH日観測できない事例は、H日後の分布から除外しています。", "条件を見ながら選び直す探索の影響を含みます。①の表示から時系列分離検証や前向きの有効性は判断できません。"],
+      }} />}
+
       <div role="tablist" aria-label="分析の区分" className="flex flex-wrap gap-1 border-b border-gray-300">
         <TabButton id="nday-tab-dist" controls="nday-panel-dist" active={tab === "dist"} onClick={() => setTab("dist")}>① 事後の分布（後知恵を含む）</TabButton>
         <TabButton id="nday-tab-trades" controls="nday-panel-trades" active={tab === "trades"} onClick={() => setTab("trades")}>② 実行可能な売買（当時の情報のみ）</TabButton>
         <TabButton id="nday-tab-robust" controls="nday-panel-robust" active={tab === "robust"} onClick={() => setTab("robust")}>③ 頑健性・過剰適合（擬似OOS）</TabButton>
       </div>
+
+      {tab === "trades" && <Notice tone="muted">②は現在の修正済み履歴を使った遡及シミュレーションです。時系列を分離した検証や、事前固定後の前向き成績を意味しません。</Notice>}
 
       <div role="tabpanel" id={`nday-panel-${tab}`} aria-labelledby={`nday-tab-${tab}`}>
         {tab === "dist" && range && distribution && (distribution.error
