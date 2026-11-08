@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, decisionHref, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
+import { decisionViewHref } from "../../lib/decision-navigation";
+import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { buildCrossPopulation, buildHistoryPopulation, POPULATION_INDICATORS, POPULATION_VERSION, type PopulationIndicator } from "../../lib/decision-population";
 import { fetchUniverse, type UniStock } from "../../lib/universe-fetch";
 import { getUniverse, UNIVERSES } from "../../lib/universes";
@@ -98,8 +99,8 @@ export default function DecisionPopulationWorkspace() {
 
   return <div className="min-h-screen bg-slate-50 text-slate-900">
     <main className="mx-auto max-w-5xl space-y-5 px-4 py-6">
-      <Link className="text-sm text-blue-700 underline" href={context ? decisionHref(context) : "/decision"}>判断の入口・共通条件へ戻る</Link>
-      <p className="text-sm"><Link className="text-blue-700 underline" href={context ? decisionHref(context, "/decision/paths") : "/decision/paths"}>類似局面の経路と残り期間を比較する</Link></p>
+      <Link className="text-sm text-blue-700 underline" href={context ? decisionViewHref(context, state.values) : "/decision"}>判断の入口・共通条件へ戻る</Link>
+      <p className="text-sm"><Link className="text-blue-700 underline" href={context ? decisionViewHref(context, state.values, "/decision/paths") : "/decision/paths"}>類似局面の経路と残り期間を比較する</Link></p>
       <header><p className="text-sm text-blue-700">口座・ウォッチリストの登録不要</p><h1 className="mt-2 text-2xl font-bold">比較母集団と現在地</h1><p className="mt-3 text-sm leading-7 text-slate-600">同じ値でも、同銘柄の過去と同時点の銘柄群では順位が変わります。ここで測るのは現在状態の珍しさで、将来の上昇確率ではありません。</p></header>
       <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-4">
         <input type="hidden" name="v" value="1" /><input type="hidden" name="horizon" value={values.horizon ?? "10"} />
@@ -158,7 +159,7 @@ export default function DecisionPopulationWorkspace() {
       <AnalysisGuide title="母集団・数式・百分位の読み方と限界"><div className="space-y-3 text-xs leading-7">
         <p>手法と用語：母集団は比較の基準となる観測の集合です。「同銘柄の過去」は日付が単位、「同時点横断」は銘柄が単位です。価格水準を異なる銘柄間で比べず、同じ指標と単位で比べます。実現ボラは観測済みの値動きの大きさ、ドローダウンは直近の終値最高値からの下落率です。</p>
         <p>数式：有効終値をCₜとし、tは観測行の添字です。5日騰落率 R₅,ₜ = 100(Cₜ/Cₜ₋₅ − 1)（6終値）。対数リターン rᵢ = ln(Cᵢ/Cᵢ₋₁)、平均 r̄ = (1/20)Σᵢ₌ₜ₋₁₉ᵗ rᵢ、標本標準偏差 s = √[Σᵢ₌ₜ₋₁₉ᵗ(rᵢ−r̄)²/19]。20日実現ボラ V₂₀,ₜ = 100√252 s（21終値、年率%）。60終値高値からの下落率 D₆₀,ₜ = 100[Cₜ/max(Cₜ₋₅₉,…,Cₜ)−1]（60終値、OHLC highは使わない）。252は年の観測営業日数の仮定です。</p>
-        <p>順位と割合：採用値をx₁,…,xₙ、現在値をx、閾値をaとすると、百分位 P = 100[Σ1(xᵢ&lt;x)+0.5Σ1(xᵢ=x)]/n（n≥2）、経験累積割合 F(a) = Σ1(xᵢ≤a)/n（n≥1）。1(条件)は真なら1、偽なら0です。中央値は並べた中央の値で、偶数件は中央2値の平均。n=0なら全統計は不明、n=1の順位は不明です。信頼区間は計算しません。</p>
+        <p>順位と割合：採用値をx₁,…,xₙ、現在値をx、閾値をaとすると、百分位 P = 100[Σ1(xᵢ&lt;x)+0.5Σ1(xᵢ=x)]/n（n≥2）、経験累積割合 F(a) = Σ1(xᵢ≤a)/n（n≥1）。1(条件)は真なら1、偽なら0です。中央値は並べた中央の値で、偶数件は中央2値の平均。n=0なら全統計は不明、n=1の順位は不明です。信頼区間は計算しません。順位と裾の等号では同符号の値に限り、丸め誤差を最大1e−10ポイントかつ比較基準の絶対値の1e−12倍まで同値として扱います。</p>
         <p>例：現在値−5%に対し、過去が−10%、−5%、0%なら百分位50%、−5%以下の割合は2/3です。横断の値が0%、1%、2%なら同じ−5%でも百分位0%です。百分位は将来の上昇確率ではありません。</p>
         <p>窓と時点：日数は暦日ではなく有効終値の観測本数です。判断日以下かつ選択市場の今日より前の終値だけを使います。履歴の比較起点は表示履歴内、現在の最終行を除外。計算の助走はそれ以前の時点内履歴から使います。横断は対象銘柄の最終利用日に完全一致する終値が必要で、前日値で補いません。自己銘柄は常に除外します。</p>
         <p>読み方と活用：百分位10%なら比較対象の低い方に位置します。ボラの高順位は値動きの大きさ、下落率の低順位は深い下落を意味し、売買指示ではありません。同じ銘柄の過去と主要群・業種群を並べ、珍しさが比較条件に依存するか点検します。閾値は初期値（騰落率−5%、ボラ20%/年、下落率−10%）から編集できます。</p>

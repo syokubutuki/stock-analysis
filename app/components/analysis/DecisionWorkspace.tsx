@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { decisionViewHref } from "../../lib/decision-navigation";
 import {
-  buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, decisionHref,
+  buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext,
   HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext, type DecisionValidation,
 } from "../../lib/decision-context";
 import type { StockData } from "../../lib/types";
@@ -71,7 +72,7 @@ export default function DecisionWorkspace() {
     for (const key of ["thesisStart", "benchmark", "lossThreshold"]) if (!params.get(key)) params.delete(key);
     const result = parseDecisionContext(params);
     setValidation(result);
-    if (result.ok) window.history.pushState(null, "", decisionHref(result.context));
+    if (result.ok) window.history.pushState(null, "", decisionViewHref(result.context, values));
   };
 
   return (
@@ -121,7 +122,7 @@ export default function DecisionWorkspace() {
               <span className="mt-1 block text-xs font-normal text-slate-500">条件として引き継ぎます。この入口では比較を計算しません。</span>
             </label>
             <label className="min-w-0 text-sm font-medium">損失閾値（任意・比率）
-              <input name="lossThreshold" className={inputClass} type="number" min="-1" max="-0.000001" step="any" value={values.lossThreshold ?? ""} onChange={(event) => set("lossThreshold", event.target.value)} placeholder="-0.05 = -5%" />
+              <input name="lossThreshold" className={inputClass} type="number" min="-1" max="0" step="any" value={values.lossThreshold ?? ""} onChange={(event) => set("lossThreshold", event.target.value)} placeholder="-0.05 = -5%" />
             </label>
           </div>
           <p className="mt-4 text-xs leading-6 text-slate-600">市場は銘柄に合わせて選んでください。選択市場の日付で当日足を閉場後も終日除外します。配信行の日付自体が取引所現地日と一致するかは未検証です。表示履歴10年相当と、検討5営業日は別の期間です。</p>
@@ -159,12 +160,16 @@ export default function DecisionWorkspace() {
               sample: { count: snapshot.basis.historyPrices.length, unit: "観測本", dependence: "連続日足は独立標本ではありません" },
               limitations: ["将来の収益や投資効果の検証結果ではありません。", "業績・財務・開示・投資家の保有状況は未取得です。価格だけで保有理由の妥当性は判定しません。"],
             }} />
-            <p className="break-all text-xs"><a className="text-blue-700 underline" href={decisionHref(context)}>この条件のURL</a></p>
+            <p className="break-all text-xs"><a className="text-blue-700 underline" href={decisionViewHref(context, values)}>この条件のURL</a></p>
           </>}
         </section>}
 
         <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm sm:p-6">
-          {context && <Link className="mb-4 inline-block text-blue-700 underline" href={decisionHref(context, "/decision/population")}>同銘柄の過去・同時点の銘柄群で現在地を比べる</Link>}
+          {context && <nav aria-label="同じ判断条件で分析" className="mb-5 flex flex-wrap gap-x-5 gap-y-3 text-blue-700 underline">
+            <Link href={decisionViewHref(context, values, "/decision/population")}>同銘柄の過去・同時点の銘柄群で現在地を比べる</Link>
+            <Link href={decisionViewHref(context, values, "/decision/paths")}>類似局面の残り期間を見る</Link>
+            <Link href={decisionViewHref(context, values, "/decision/compare")}>保有・縮小・待機を比べる</Link>
+          </nav>}
           <h2 className="font-semibold">使える既存分析へ</h2>
           <p className="mt-2 text-xs leading-6 text-slate-600">既存の詳細分析は銘柄だけを引き継ぎます。判断日や仮説起点は連動しないため、移動先で分析期間を指定してください。</p>
           <Link className="mt-3 inline-block text-blue-700 underline" href={`/?ticker=${encodeURIComponent(context?.ticker ?? "7203.T")}&panel=cond-nday-move`}>値動き条件別の将来分布・売買検証を開く</Link>

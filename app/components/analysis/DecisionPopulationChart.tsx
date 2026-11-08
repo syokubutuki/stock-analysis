@@ -39,10 +39,12 @@ export default function DecisionPopulationChart({ result, cumulative }: { result
     const maxCount = Math.max(...bins.map((b) => b.count));
     const y = (v: number) => bottom - v * (bottom - top);
     ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const yy = y(i / 4); ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(right, yy); ctx.stroke();
+    const axisMax = cumulative ? 100 : maxCount;
+    const ticks = new Set([0, 1, 2, 3, 4].map((i) => Math.round(axisMax * i / 4)));
+    for (const tick of ticks) {
+      const yy = y(tick / axisMax); ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(right, yy); ctx.stroke();
       ctx.fillStyle = "#475569"; ctx.font = "10px sans-serif"; ctx.textAlign = "right";
-      ctx.fillText(cumulative ? `${i * 25}%` : `${Math.round(maxCount * i / 4)}`, left - 5, yy + 3);
+      ctx.fillText(cumulative ? `${tick}%` : String(tick), left - 5, yy + 3);
     }
     ctx.strokeStyle = "#2563eb"; ctx.fillStyle = "#93c5fd"; ctx.lineWidth = 2;
     if (cumulative) {

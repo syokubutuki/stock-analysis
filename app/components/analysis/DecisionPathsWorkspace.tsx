@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, decisionHref, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
+import { decisionViewHref, populationViewParams } from "../../lib/decision-navigation";
+import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { buildDecisionPaths, PATH_CONDITIONS, PATHS_VERSION, type PathCondition, type PathGroup } from "../../lib/decision-paths";
 import type { StockData } from "../../lib/types";
 import DataQualityNotice from "./DataQualityNotice";
@@ -60,7 +61,7 @@ export default function DecisionPathsWorkspace() {
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const params = new URLSearchParams();
+    const params = populationViewParams(state.values);
     for (const [name, value] of new FormData(event.currentTarget)) if (String(value) && name !== "lowerPct") params.set(name, String(value));
     params.set("lossThreshold", String(Number(values.lowerPct) / 100));
     if (values.benchmark) params.set("benchmark", values.benchmark);
@@ -68,7 +69,7 @@ export default function DecisionPathsWorkspace() {
     const next = readState(); setState(next); setValues(next.values);
   };
   return <div className="min-h-screen bg-slate-50 text-slate-900"><main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
-    <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={context ? decisionHref(context) : "/decision"}>判断の入口へ</Link><Link href={context ? decisionHref(context, "/decision/population") : "/decision/population"}>比較母集団と現在地へ</Link>{context && <Link href={`${decisionHref(context, "/decision/compare")}&condition=${state.condition}&upperPct=${state.upperPct}`}>同じ残り期間で保有・縮小・待機を比べる</Link>}</nav>
+    <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={context ? decisionViewHref(context, state.values) : "/decision"}>判断の入口へ</Link><Link href={context ? decisionViewHref(context, state.values, "/decision/population") : "/decision/population"}>比較母集団と現在地へ</Link>{context && <Link href={`${decisionViewHref(context, state.values, "/decision/compare")}&condition=${state.condition}&upperPct=${state.upperPct}`}>同じ残り期間で保有・縮小・待機を比べる</Link>}</nav>
     <header><p className="text-sm text-blue-700">同じ銘柄の過去・口座登録不要</p><h1 className="mt-2 text-2xl font-bold">類似局面の経路と残り期間</h1><p className="mt-3 text-sm leading-7 text-slate-600">今までの状態が似ていた時点を選び、その後の値動きを無条件と比べます。経験的なばらつき、推定の誤差、比較条件の違いを分けて読みます。</p></header>
     <form onSubmit={submit} className={box}><input type="hidden" name="v" value="1" /><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <label className="text-sm">銘柄コード<input name="ticker" className={inputClass} value={values.ticker ?? ""} onChange={(e) => set("ticker", e.target.value)} required /></label>
@@ -78,8 +79,8 @@ export default function DecisionPathsWorkspace() {
       <label className="text-sm">総検討期間H（観測営業日）<input name="horizon" type="number" min="1" max="2520" step="1" className={inputClass} value={values.horizon ?? "10"} onChange={(e) => set("horizon", e.target.value)} required /></label>
       <label className="text-sm">仮説起点日（空欄なら開始分析）<input name="thesisStart" type="date" className={inputClass} value={values.thesisStart ?? ""} onChange={(e) => set("thesisStart", e.target.value)} /></label>
       <label className="text-sm">詳しく見る類似条件<select name="condition" className={inputClass} value={values.condition} onChange={(e) => set("condition", e.target.value)}>{Object.entries(PATH_CONDITIONS).map(([id, condition]) => <option key={id} value={id}>{condition.label}</option>)}</select></label>
-      <label className="text-sm">下側の終値閾値（%・負の値）<input name="lowerPct" type="number" min="-100" max="-0.000001" step="any" className={inputClass} value={values.lowerPct} onChange={(e) => set("lowerPct", e.target.value)} required /></label>
-      <label className="text-sm">上側の終値閾値（%・正の値）<input name="upperPct" type="number" min="0.000001" max="1000" step="any" className={inputClass} value={values.upperPct} onChange={(e) => set("upperPct", e.target.value)} required /></label>
+      <label className="text-sm">下側の終値閾値（%・負の値）<input name="lowerPct" type="number" min="-100" max="0" step="any" className={inputClass} value={values.lowerPct} onChange={(e) => set("lowerPct", e.target.value)} required /></label>
+      <label className="text-sm">上側の終値閾値（%・正の値）<input name="upperPct" type="number" min="0" max="1000" step="any" className={inputClass} value={values.upperPct} onChange={(e) => set("upperPct", e.target.value)} required /></label>
     </div><button type="submit" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white">条件を適用して経路を比較</button><p className="text-xs leading-6 text-slate-600">下側未指定なら、この画面の比較仮定として−5%を明示して適用します。URLのlossThresholdは比率（−0.05）、上側は%（初期+5）です。判断終値は評価基準で、その終値で売買できる保証ではありません。</p></form>
     {!!state.errors.length && <div role="alert" className="rounded bg-amber-50 p-4 text-sm">{state.errors.join(" ")}</div>}
     {ticker && !data && !error && <p role="status">対象銘柄の日足を取得しています…</p>}

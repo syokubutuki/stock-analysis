@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, decisionHref, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
+import { decisionViewHref, populationViewParams } from "../../lib/decision-navigation";
+import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { PATH_CONDITIONS, type PathCondition } from "../../lib/decision-paths";
 import { buildDecisionPolicies, DEFAULT_POLICY_SETTINGS, POLICY_LABELS, POLICIES_VERSION, REENTRY_RULES, validatePolicySettings, type PolicySettings } from "../../lib/decision-policies";
 import type { StockData } from "../../lib/types";
@@ -49,14 +50,14 @@ export default function DecisionPoliciesWorkspace() {
   const selected = result?.cases.find((item) => item.id === selectedId) ?? result?.cases[0];
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); const params = new URLSearchParams();
+    event.preventDefault(); const params = populationViewParams(state.values);
     for (const [name, value] of new FormData(event.currentTarget)) if (String(value) && name !== "lowerPct") params.set(name, String(value));
     params.set("lossThreshold", String(Number(values.lowerPct) / 100)); if (values.benchmark) params.set("benchmark", values.benchmark);
     window.history.pushState(null, "", `/decision/compare?${params}`); const next = readState(); setState(next); setValues(next.values);
   };
-  const back = context ? `${decisionHref(context, "/decision/paths")}&condition=${state.condition}&upperPct=${state.upperPct}` : "/decision/paths";
+  const back = context ? `${decisionViewHref(context, state.values, "/decision/paths")}&condition=${state.condition}&upperPct=${state.upperPct}` : "/decision/paths";
   return <div className="min-h-screen bg-slate-50 text-slate-900"><main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
-    <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={back}>類似局面の経路へ戻る</Link><Link href={context ? decisionHref(context) : "/decision"}>判断の入口へ</Link></nav>
+    <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={back}>類似局面の経路へ戻る</Link><Link href={context ? decisionViewHref(context, state.values) : "/decision"}>判断の入口へ</Link></nav>
     <header><p className="text-sm text-blue-700">口座登録不要・同じ過去経路上の仮想資本</p><h1 className="mt-2 text-2xl font-bold">今日からの保有・縮小・待機を比較</h1><p className="mt-3 text-sm leading-7 text-slate-600">同じ起点・残り期間・資本で、利益と下振れ、逆行・回復、売買費用を比べます。現在100%保有しているという仮定を置き、縮小による露出の減少を予測力とは呼びません。</p></header>
     <form onSubmit={submit} className={box}><input name="v" type="hidden" value="1" /><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <label className="text-sm">銘柄コード<input name="ticker" className={input} value={values.ticker ?? ""} onChange={(e) => set("ticker", e.target.value)} required /></label>
@@ -66,8 +67,8 @@ export default function DecisionPoliciesWorkspace() {
       <label className="text-sm">総検討期間H（観測営業日）<input name="horizon" type="number" min="1" max="2520" className={input} value={values.horizon ?? "10"} onChange={(e) => set("horizon", e.target.value)} required /></label>
       <label className="text-sm">仮説起点日<input name="thesisStart" type="date" className={input} value={values.thesisStart ?? ""} onChange={(e) => set("thesisStart", e.target.value)} /></label>
       <label className="text-sm">S03の選択群<select name="condition" className={input} value={values.condition} onChange={(e) => set("condition", e.target.value)}>{Object.entries(PATH_CONDITIONS).map(([id, value]) => <option key={id} value={id}>{value.label}</option>)}</select></label>
-      <label className="text-sm">終端損失の閾値（%・負）<input name="lowerPct" type="number" min="-100" max="-0.000001" step="any" className={input} value={values.lowerPct} onChange={(e) => set("lowerPct", e.target.value)} required /></label>
-      <label className="text-sm">S03の上側閾値（%・正）<input name="upperPct" type="number" min="0.000001" max="1000" step="any" className={input} value={values.upperPct} onChange={(e) => set("upperPct", e.target.value)} required /></label>
+      <label className="text-sm">終端損失の閾値（%・負）<input name="lowerPct" type="number" min="-100" max="0" step="any" className={input} value={values.lowerPct} onChange={(e) => set("lowerPct", e.target.value)} required /></label>
+      <label className="text-sm">S03の上側閾値（%・正）<input name="upperPct" type="number" min="0" max="1000" step="any" className={input} value={values.upperPct} onChange={(e) => set("upperPct", e.target.value)} required /></label>
       <label className="text-sm">仮想資本（銘柄の表示通貨単位）<input name="capital" type="number" min="0.000001" max="1000000000000" step="any" className={input} value={values.capital} onChange={(e) => set("capital", e.target.value)} required /></label>
       <label className="text-sm">片道費用（bps・1bps=0.01%）<input name="costBps" type="number" min="0" max="1000" step="any" className={input} value={values.costBps} onChange={(e) => set("costBps", e.target.value)} required /></label>
       <label className="text-sm">固定する再参入条件<select name="rule" className={input} value={values.rule} onChange={(e) => set("rule", e.target.value)}>{Object.entries(REENTRY_RULES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>

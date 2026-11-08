@@ -192,3 +192,23 @@ test("S03 有限正価格でも計算範囲超過は全体numerical-error、分�
   assert.throws(() => pathBlockInterval(paths.map((p) => ({ ...p, complete: true, finalPct: Infinity })), -5));
   assert.throws(() => pathBlockInterval(paths.map((p) => ({ ...p, complete: true, finalPct: 1e308 })), -5));
 });
+
+test("R01 終端・先着・区間は境界を含み、極小の非ゼロと平坦な0%を区別する", () => {
+  const measure = (finalClose: number, lower = -10, upper = 10) => {
+    const data = stock(22);
+    data.prices = data.prices.map((p, i) => ({ ...p, close: i === 21 ? finalClose : 100 }));
+    const ctx = { ...context, asOf: data.prices[21].time, horizon: 1, thesisStart: undefined, lossThreshold: lower / 100 };
+    return buildDecisionPaths(snapshot(data, ctx), ctx, upper).groups[0];
+  };
+  const tie = measure(90);
+  assert.equal(tie.terminal.belowFraction, 1);
+  assert.equal(tie.paths[0].firstPassage.outcome, "lower");
+  assert.deepEqual(pathBlockInterval(Array(30).fill(tie.paths[0]), -10).lossFraction, [1, 1]);
+  const miss = measure(90.00001);
+  assert.equal(miss.terminal.belowFraction, 0);
+  assert.equal(miss.paths[0].firstPassage.outcome, "not-reached");
+  const flat = measure(100, -1e-12, 1e-12);
+  assert.equal(flat.terminal.belowFraction, 0);
+  assert.equal(flat.paths[0].firstPassage.outcome, "not-reached");
+  assert.equal(measure(110).paths[0].firstPassage.outcome, "upper");
+});

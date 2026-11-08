@@ -1,10 +1,11 @@
+import { compareDecisionPercent } from "./decision-threshold";
 import { buildDecisionSnapshot, serializeDecisionContext, type CohortSpec, type DecisionContext, type DecisionSnapshot } from "./decision-context";
 import { median, std } from "./stats-significance";
 import type { PricePoint } from "./types";
 import type { UniStock } from "./universe-fetch";
 import type { UniverseDef } from "./universes";
 
-export const POPULATION_VERSION = "dp-v1";
+export const POPULATION_VERSION = "dp-v1.1";
 export const POPULATION_INDICATORS = {
   "return-5": { label: "5観測営業日騰落率", closes: 6, threshold: -5, unit: "%", definition: "直近6有効終値の最初と最後の単純騰落率" },
   "volatility-20": { label: "20観測営業日実現ボラ", closes: 21, threshold: 20, unit: "%/年", definition: "20対数リターンの標本標準偏差（分母19）を252日で年率化" },
@@ -48,11 +49,17 @@ export function populationFeature(prices: readonly PricePoint[], index: number, 
 export function summarizePopulation(values: readonly number[], current: number | null, threshold: number): PopulationStats {
   const finite = values.filter(Number.isFinite);
   const count = finite.length;
+  const rankSum = current !== null && Number.isFinite(current) && count >= 2
+    ? finite.reduce((sum, value) => {
+      const order = compareDecisionPercent(value, current);
+      return sum + (order < 0 ? 1 : order === 0 ? 0.5 : 0);
+    }, 0)
+    : null;
   return {
     count,
-    percentile: count < 2 || current === null || !Number.isFinite(current) ? null : 100 * (finite.filter((v) => v < current).length + 0.5 * finite.filter((v) => v === current).length) / count,
+    percentile: rankSum === null ? null : 100 * rankSum / count,
     median: count ? median(finite) : null,
-    fractionBelowThreshold: count && Number.isFinite(threshold) ? finite.filter((v) => v <= threshold).length / count : null,
+    fractionBelowThreshold: count && Number.isFinite(threshold) ? finite.filter((v) => compareDecisionPercent(v, threshold) <= 0).length / count : null,
   };
 }
 

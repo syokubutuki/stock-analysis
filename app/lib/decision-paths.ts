@@ -1,9 +1,10 @@
+import { compareDecisionPercent } from "./decision-threshold";
 import { serializeDecisionContext, type DecisionContext, type DecisionSnapshot } from "./decision-context";
 import { populationFeature, POPULATION_VERSION } from "./decision-population";
 import type { PricePoint } from "./types";
 
 /** Units: all return/volatility values below are percentage units, never fractions. */
-export const PATHS_VERSION = "paths-v1";
+export const PATHS_VERSION = "paths-v1.1";
 export const PATH_CONDITIONS = {
   return: { label: "騰落率が近い", description: "騰落率の差が5ポイント以内" },
   volatility: { label: "ボラが近い", description: "20日ボラの差が年率10ポイント以内" },
@@ -96,7 +97,7 @@ function quantile(sorted: number[], q: number): number | null {
 function summarize(values: number[], threshold: number): PathSummary {
   finiteNumbers(values);
   const sorted = [...values].sort((a, b) => a - b), n = sorted.length;
-  const result = { n, mean: n ? sorted.reduce((a, b) => a + b, 0) / n : null, q10: quantile(sorted, 0.1), median: quantile(sorted, 0.5), q90: quantile(sorted, 0.9), belowFraction: n ? sorted.filter((v) => v <= threshold).length / n : null };
+  const result = { n, mean: n ? sorted.reduce((a, b) => a + b, 0) / n : null, q10: quantile(sorted, 0.1), median: quantile(sorted, 0.5), q90: quantile(sorted, 0.9), belowFraction: n ? sorted.filter((v) => compareDecisionPercent(v, threshold) <= 0).length / n : null };
   finiteNumbers(Object.values(result).filter((value): value is number => value !== null));
   return result;
 }
@@ -139,7 +140,7 @@ export function observeDecisionPath(snapshot: Snapshot, candidate: PathCandidate
   finiteNumbers(pathPct);
   const decline = pathPct.findIndex((value, i) => i > 0 && value < 0);
   const recover = decline < 0 ? -1 : pathPct.findIndex((value, i) => i > decline && value >= 0);
-  const passage = pathPct.findIndex((value, i) => i > 0 && (value <= lowerPct + 1e-10 || value >= upperPct - 1e-10));
+  const passage = pathPct.findIndex((value, i) => i > 0 && (compareDecisionPercent(value, lowerPct) <= 0 || compareDecisionPercent(value, upperPct) >= 0));
   const validOHLC = prices.every((p) => [p.open, p.high, p.low].every((v) => Number.isFinite(v) && v > 0) && p.low <= Math.min(p.open, p.close) && p.high >= Math.max(p.open, p.close));
   const synthetic = snapshot.basis.capabilities.openExecution === "unavailable" || prices.every((p) => p.open === p.close && p.high === p.close && p.low === p.close && !(p.volume > 0));
   return {
@@ -149,7 +150,7 @@ export function observeDecisionPath(snapshot: Snapshot, candidate: PathCandidate
     ohlc: { allObservedRowsValid: validOHLC, syntheticOrUnavailable: synthetic, openExecution: synthetic ? "unavailable" : "unverified" },
     finalPct: complete ? pathPct.at(-1)! : null, adversePct: Math.min(0, ...pathPct),
     recovery: { status: recover >= 0 ? "recovered" : !complete ? "censored" : decline >= 0 ? "unrecovered" : "not-declined", firstDeclineStep: decline >= 0 ? decline : null, stepFromDecision: recover >= 0 ? recover : null, waitAfterDecline: recover >= 0 ? recover - decline : null },
-    firstPassage: { outcome: passage >= 0 ? pathPct[passage] >= upperPct - 1e-10 ? "upper" : "lower" : complete ? "not-reached" : "censored", step: passage >= 0 ? passage : null },
+    firstPassage: { outcome: passage >= 0 ? compareDecisionPercent(pathPct[passage], upperPct) >= 0 ? "upper" : "lower" : complete ? "not-reached" : "censored", step: passage >= 0 ? passage : null },
   };
 }
 
@@ -169,7 +170,7 @@ export function pathBlockInterval(paths: readonly DecisionPath[], lowerPct: numb
       const start = Math.floor(random() * n);
       for (let j = 0; j < PATH_BOOTSTRAP.blockLength && used < n; j++, used++) {
         const value = values[(start + j) % n];
-        sum += value; if (value <= lowerPct) losses++;
+        sum += value; if (compareDecisionPercent(value, lowerPct) <= 0) losses++;
       }
     }
     means.push(sum / n); fractions.push(losses / n);

@@ -1,10 +1,11 @@
+import { compareDecisionPercent, RETURN_COMPARISON_EPSILON_PCT } from "./decision-threshold";
 import { serializeDecisionContext, type DecisionContext, type DecisionSnapshot } from "./decision-context";
 import { buildDecisionPaths, PATHS_VERSION, type DecisionPath, type DecisionPathsResult, type PathCondition } from "./decision-paths";
 import type { PricePoint } from "./types";
 
 export const POLICIES_VERSION = "policies-v1";
 /** Comparison tolerance in percentage points; balances are never topped up. */
-export const POLICY_COMPARISON_EPSILON_PCT = 1e-10;
+export const POLICY_COMPARISON_EPSILON_PCT = RETURN_COMPARISON_EPSILON_PCT;
 export const POLICY_LABELS = { hold: "保有継続", half: "半分に縮小", cash: "全額現金待機", reenter: "条件で再参入" } as const;
 export type PolicyId = keyof typeof POLICY_LABELS;
 export const REENTRY_RULES = { rise: "判断終値から指定%以上", fall: "判断終値から指定%以下", previous: "前日終値以上" } as const;
@@ -100,18 +101,12 @@ function commonExclusion(path: DecisionPath): string | null {
 function order(kind: PolicyOrder["kind"], signalStep: number, scheduledStep: number): PolicyOrder {
   return { kind, signalStep, scheduledStep, executedStep: null, date: null, status: "unfilled", price: null, shares: 0, notional: 0, fee: 0, deferredSteps: [], reason: null };
 }
-function inclusiveComparison(value: number, threshold: number, direction: "up" | "down"): boolean {
-  if (direction === "up" ? value >= threshold : value <= threshold) return true;
-  // Do not let an absolute epsilon cross zero or erase a nonzero threshold.
-  if (value === 0 || threshold === 0 || Math.sign(value) !== Math.sign(threshold)) return false;
-  const tolerance = Math.min(POLICY_COMPARISON_EPSILON_PCT, Math.abs(threshold) * 1e-12);
-  return Math.abs(value - threshold) <= tolerance;
-}
 /** Close-only signal. This function cannot inspect a next open or any later row. */
 export function policyReentrySignal(settings: PolicySettings, decisionClose: number, previousClose: number, close: number): boolean {
   const change = 100 * (close / decisionClose - 1); finite(change);
   if (settings.reentryRule === "previous") return close >= previousClose;
-  return inclusiveComparison(change, settings.reentryThresholdPct, settings.reentryRule === "rise" ? "up" : "down");
+  const order = compareDecisionPercent(change, settings.reentryThresholdPct);
+  return settings.reentryRule === "rise" ? order >= 0 : order <= 0;
 }
 export function simulateDecisionPolicy(path: DecisionPath, settings: PolicySettings, id: PolicyId): PolicyRun {
   const errors = validatePolicySettings(settings); if (errors.length) throw new Error(errors.join(" "));
@@ -181,7 +176,7 @@ function summarize(cases: PolicyCase[], id: PolicyId, lower: number): PolicySumm
   const recoveryCounts = { "not-declined": 0, recovered: 0, unrecovered: 0 };
   const lossPrecisionReason = Math.abs(lower) < POLICY_COMPARISON_EPSILON_PCT ? "損失閾値の絶対値が1e−10パーセントポイント未満で、資産計算の比較精度が不足します。割合を0や成功扱いにしません。" : null;
   for (const run of runs) recoveryCounts[run.recovery.status]++;
-  return { id, n: runs.length, meanPct: mean(runs.map((r) => r.returnPct)), medianPct: quantile(runs.map((r) => r.returnPct), .5), q10Pct: quantile(runs.map((r) => r.returnPct), .1), lossFraction: runs.length && !lossPrecisionReason ? runs.filter((r) => inclusiveComparison(r.returnPct, lower, "down")).length / runs.length : null, lossPrecisionReason,
+  return { id, n: runs.length, meanPct: mean(runs.map((r) => r.returnPct)), medianPct: quantile(runs.map((r) => r.returnPct), .5), q10Pct: quantile(runs.map((r) => r.returnPct), .1), lossFraction: runs.length && !lossPrecisionReason ? runs.filter((r) => compareDecisionPercent(r.returnPct, lower) <= 0).length / runs.length : null, lossPrecisionReason,
     meanDifferencePct: mean(runs.map((r) => r.differenceFromHoldPct)), q10DifferencePct: quantile(runs.map((r) => r.differenceFromHoldPct), .1), meanAdversePct: mean(runs.map((r) => r.adversePct)), worstAdversePct: runs.length ? Math.min(...runs.map((r) => r.adversePct)) : null,
     meanFees: mean(runs.map((r) => r.fees)), meanTurnover: mean(runs.map((r) => r.turnover)), meanTrades: mean(runs.map((r) => r.tradeCount)), recoveryCounts,
     meanRecoveryStep: mean(runs.flatMap((r) => r.recovery.stepFromDecision === null ? [] : [r.recovery.stepFromDecision])), meanWaitAfterDecline: mean(runs.flatMap((r) => r.recovery.waitAfterDecline === null ? [] : [r.recovery.waitAfterDecline])), unfilledOrders: runs.flatMap((r) => r.orders).filter((o) => o.status === "unfilled").length };

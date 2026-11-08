@@ -1,3 +1,4 @@
+import { decisionViewHref } from "../decision-navigation";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDecisionSnapshot, type DecisionContext } from "../decision-context";
@@ -57,7 +58,7 @@ test("S02履歴: 起点は表示窓内・現在行除外・助走はeligiblePric
   assert.deepEqual(r.counts, { candidates: 21, selfExcluded: 1, excluded: 0, adopted: 20 });
   assert.equal(r.observations[0].date, source.prices[69].time);
   assert.equal(r.observations.at(-1)!.date, source.prices[88].time);
-  assert.equal(r.cohort.id, "dp-v1:history");
+  assert.equal(r.cohort.id, "dp-v1.1:history");
   const short = stock("7203.T", 3);
   const empty = buildHistoryPopulation(snapshot(short), context, "return-5", -5);
   assert.equal(empty.current, null);
@@ -76,7 +77,7 @@ test("S02横断: 同日一致だけ・自己除外・取得失敗・窓不足・
   assert.match(r.exclusions.find((p) => p.ticker === "C")!.reason, /503/);
   assert.match(r.exclusions.find((p) => p.ticker === "D")!.reason, /計算窓不足/);
   assert.match(r.exclusions.find((p) => p.ticker === "E")!.reason, /重複/);
-  assert.equal(r.cohort.id, "dp-v1:cross:fixture:exclude-self");
+  assert.equal(r.cohort.id, "dp-v1.1:cross:fixture:exclude-self");
   assert.equal(buildCrossPopulation(snapshot(), context, "return-5", -5, universe, {}, now).stats.count, 0);
 });
 
@@ -109,6 +110,27 @@ test("S02横断: 採用銘柄の無効終値除外数を品質修復と別に保
 });
 
 test("S02識別子: context/指標/母集団/閾値の変更を区別", () => {
-  const id = populationSettingsId(context, "return-5", "dp-v1:history", -5);
-  for (const other of [populationSettingsId({ ...context, horizon: 5 }, "return-5", "dp-v1:history", -5), populationSettingsId(context, "volatility-20", "dp-v1:history", -5), populationSettingsId(context, "return-5", "dp-v1:cross:core30:exclude-self", -5), populationSettingsId(context, "return-5", "dp-v1:history", -10)]) assert.notEqual(id, other);
+  const id = populationSettingsId(context, "return-5", "dp-v1.1:history", -5);
+  for (const other of [populationSettingsId({ ...context, horizon: 5 }, "return-5", "dp-v1.1:history", -5), populationSettingsId(context, "volatility-20", "dp-v1.1:history", -5), populationSettingsId(context, "return-5", "dp-v1.1:cross:core30:exclude-self", -5), populationSettingsId(context, "return-5", "dp-v1.1:history", -10)]) assert.notEqual(id, other);
+});
+
+test("R01 母集団の順位と裾で同じ−10%を同値とし、真の未到達とゼロは区別する", () => {
+  const values = [100 * (90 / 100 - 1), 100 * (90.00001 / 100 - 1)];
+  const result = summarizePopulation(values, -10, -10);
+  assert.equal(result.percentile, 25);
+  assert.equal(result.fractionBelowThreshold, 0.5);
+  assert.equal(summarizePopulation([0], 0, -1e-12).fractionBelowThreshold, 0);
+});
+
+test("R01 比較画面から戻ったとき横断条件を復元し、損失率と状態指標の閾値を分ける", () => {
+  const data = { mode: "cross", indicator: "volatility-20", universe: "core30", threshold: "17.5", ticker: "OTHER", unexpected: "discard" };
+  const ctx = { ...context, lossThreshold: -0.1 };
+  const path = new URL(decisionViewHref(ctx, data, "/decision/paths"), "http://localhost");
+  const back = new URL(decisionViewHref(ctx, Object.fromEntries(path.searchParams), "/decision/population"), path).searchParams;
+  assert.equal(back.get("ticker"), ctx.ticker);
+  assert.equal(back.get("lossThreshold"), "-0.1");
+  for (const key of ["mode", "indicator", "universe", "threshold"] as const) assert.equal(back.get(key), data[key]);
+  assert.equal(back.has("unexpected"), false);
+  const direct = new URL(decisionViewHref(ctx, {}, "/decision/compare"), path);
+  assert.equal(direct.searchParams.has("mode"), false);
 });
