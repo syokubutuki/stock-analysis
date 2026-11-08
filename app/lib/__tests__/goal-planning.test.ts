@@ -223,6 +223,89 @@ test("genuine two-micro-yen shortfall survives long real conversion and same-mon
   const reversed = { ...c, goals: [...c.goals].reverse() };
   assert.deepEqual([...simulateGoalPlan(reversed, reversed.assumptions[0]).goals].sort((a, b) => a.id.localeCompare(b.id)), split.goals);
 });
+test("one-year cash boundary aborts the full report; nearby amounts retain all four paths", () => {
+  const c = config(12); c.paths = 4; c.initial.amount = 100;
+  c.assumptions.forEach((a) => { a.cashReturn = 0.01; });
+  c.goals = [{ id: "edge", label: "12月支出", month: 12, amount: 101.000001, basis: "nominal" }];
+  // 100 × 1.01 = 101 exactly. The 12th root needed by the monthly ledger is inexact.
+  assert.throws(() => simulateGoalPlan(c, c.assumptions[0]), /12月の支出合計.*判定境界.*確定できません/);
+  assert.throws(() => evaluateGoalPlanning(c), /判定境界.*試算全体.*不足割合/);
+  for (const [amount, expectedCount] of [[101.00000099999, 0], [101.00000100001, 4]]) {
+    c.goals[0].amount = amount;
+    const report = evaluateGoalPlanning(c);
+    assert.equal(report.modelVersion, "goal-planning-v1.2"); assert.equal(report.config.version, 1);
+    for (const row of report.comparisons) {
+      assert.equal(row.distribution.count, 4); assert.equal(row.distribution.anyGoalShortfallCount, expectedCount);
+      assert.equal(row.distribution.goals[0].shortfallCount, expectedCount);
+      assert.equal(row.deterministic.terminalReal, 0); close(row.deterministic.goals[0].paidNominal, 101);
+    }
+  }
+});
+test("real boundary uses the uncertainty of CPI even when the nominal gap is exact", () => {
+  const c = config(12); c.initial.amount = 100;
+  c.assumptions[0].inflation = -0.5;
+  c.goals = [{ id: "real-edge", label: "実質境界", month: 12, amount: 100.0000005, basis: "nominal" }];
+  // CPI is 0.5 at month 12. The exact nominal gap is half a micro-yen.
+  assert.throws(() => simulateGoalPlan(c, c.assumptions[0]), /12月の支出合計.*判定境界/);
+  for (const [amount, expected] of [[100.00000049999, false], [100.00000050001, true]] as const) {
+    c.goals[0].amount = amount;
+    assert.equal(simulateGoalPlan(c, c.assumptions[0]).goals[0].shortfall, expected);
+  }
+  // One definitely violated bound decides the OR, even when the other bound straddles equality.
+  c.assumptions[0].cashReturn = 0.01; c.goals[0].amount = 101.000001;
+  assert.equal(simulateGoalPlan(c, c.assumptions[0]).goals[0].shortfall, true); // real gap = 2 µJPY
+  c.assumptions[0].cashReturn = 0; c.assumptions[0].inflation = 0.5; c.goals[0].amount = 100.0000015;
+  assert.equal(simulateGoalPlan(c, c.assumptions[0]).goals[0].shortfall, true); // nominal gap = 1.5 µJPY
+  c.goals[0].amount = 100.000001;
+  assert.equal(simulateGoalPlan(c, c.assumptions[0]).goals[0].shortfall, false); // exact nominal equality, real safely below
+});
+test("combine simultaneous nominal and real goals before classifying a one-micro-yen gap", () => {
+  const c = config(12); c.initial.amount = 100;
+  c.assumptions[0].cashReturn = c.assumptions[0].inflation = 0.01;
+  c.goals = [{ id: "nominal", label: "名目", month: 12, amount: 50.500001, basis: "nominal" },
+    { id: "real", label: "実質", month: 12, amount: 50, basis: "real" }];
+  // Total due is 50.500001 + (50 × 1.01). Each individual share of the unpaid amount is below tolerance.
+  assert.throws(() => evaluateGoalPlanning(c), /12月の支出合計.*判定境界/);
+  c.goals.reverse();
+  assert.throws(() => simulateGoalPlan(c, c.assumptions[0]), /12月の支出合計.*判定境界/);
+  c.goals[1].amount = 50.500002;
+  const result = simulateGoalPlan(c, c.assumptions[0]);
+  assert.ok(result.goals.every((g) => g.shortfall)); close(result.totalGoalUnpaidReal, 0.000002 / 1.01, 1e-14);
+  close(result.goals.reduce((sum, g) => sum + g.paidNominal, 0), 101);
+});
+test("monthly fees classify both nominal and real boundary errors, independently of goals", () => {
+  const c = config(1); c.initial.amount = 100; c.monthlyFixedFee = 100.000001;
+  c.assumptions[0].cashReturn = 1e-30;
+  // The true month-end balance exceeds 100 by less than one input decimal place at this magnitude.
+  assert.throws(() => evaluateGoalPlanning(c), /1月の費用合計.*判定境界.*不足割合/);
+  for (const [fee, expected] of [[100.00000099999, false], [100.00000100001, true]] as const) {
+    c.monthlyFixedFee = fee;
+    const path = simulateGoalPlan(c, c.assumptions[0]);
+    assert.equal(path.firstFeeShortfallMonth === 1, expected); assert.equal(path.firstGoalShortfallMonth, null);
+  }
+  const deflation = config(12); deflation.initial.amount = 0; deflation.monthlyFixedFee = 0.0000005;
+  deflation.assumptions[0].inflation = -0.5;
+  assert.throws(() => evaluateGoalPlanning(deflation), /12月の費用合計.*判定境界/);
+});
+test("exact unit factors, terminating products and exact real conversion retain equality", () => {
+  const unit = config(1); unit.initial.amount = 100; unit.monthlyFixedFee = 100.000001;
+  unit.stockWeight = 0.5; unit.alternatives.stockWeight = 0.5;
+  assert.equal(evaluateGoalPlanning(unit).comparisons[0].distribution.feeShortfallCount, 0);
+  const exact = config(12); exact.initial.amount = 1000; exact.assumptions[0].cashReturn = 2.138428376721;
+  exact.goals = [{ id: "exact", label: "完全12乗", month: 12, amount: 3138.428377721, basis: "nominal" }];
+  // 1000 × 1.1^12 = 3138.428376721, and each monthly product is exact on the grid.
+  assert.equal(simulateGoalPlan(exact, exact.assumptions[0]).goals[0].shortfall, false);
+  const real = config(1); real.assumptions[0].inflation = -0.999755859375; // 0.5^12 - 1
+  real.goals = [{ id: "exact-real", label: "実質等号", month: 1, amount: 1000.0000005, basis: "nominal" }];
+  assert.equal(simulateGoalPlan(real, real.assumptions[0]).goals[0].shortfall, false);
+  const adjacent = config(0); adjacent.initial.amount = 0;
+  adjacent.goals = [{ id: "micro", label: "許容値", month: 0, amount: 1e-6, basis: "nominal" },
+    { id: "unit", label: "最小格子", month: 0, amount: 1e-30, basis: "nominal" }];
+  assert.equal(simulateGoalPlan(adjacent, adjacent.assumptions[0]).firstGoalShortfallMonth, 0);
+  adjacent.initial.amount = 1e-30;
+  assert.equal(simulateGoalPlan(adjacent, adjacent.assumptions[0]).firstGoalShortfallMonth, null);
+});
+
 test("unrepresentable positive amounts, factors, and inadequate deflation precision abort explicitly", () => {
   const c = config(1); c.initial.amount = 1e-31;
   assert.throws(() => simulateGoalPlan(c, c.assumptions[0]), /計算精度/);

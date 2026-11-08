@@ -1,5 +1,5 @@
 /** Monthly JPY planning. No market data, tax, borrowing, or fitted probabilities. */
-export const GOAL_PLANNING_VERSION = "goal-planning-v1.1";
+export const GOAL_PLANNING_VERSION = "goal-planning-v1.2";
 export const MAX_PLANNING_BALANCE = 1e18;
 /** Settlement classification only; actual payments/balances remain unrounded. */
 export const PLANNING_SHORTFALL_TOLERANCE_JPY = 1e-6;
@@ -222,6 +222,9 @@ function twelfthRoot(annualGross: bigint): FixedFactor {
 }
 function productError(a: bigint, aError: number, b: bigint, bError: number): number {
   if ((a === ZERO && aError === 0) || (b === ZERO && bError === 0)) return 0;
+  if (a === FIXED_SCALE && aError === 0) return bError;
+  if (b === FIXED_SCALE && bError === 0) return aError;
+  if (aError === 0 && bError === 0 && (a * b) % FIXED_SCALE === ZERO) return 0;
   return (aError * outputNumber(b) + (outputNumber(a) + aError) * bError + FIXED_UNIT) * (1 + 1e-12);
 }
 function minimumError(a: bigint, aError: number, b: bigint, bError: number): number {
@@ -236,10 +239,24 @@ function ensurePrecision(value: bigint, error: number, index: bigint, indexError
   const realError = (error + Math.abs(v / i) * indexError) / denominator + FIXED_UNIT;
   if (!(denominator > 0) || !Number.isFinite(error) || !Number.isFinite(realError) || error >= PRECISION_BUDGET_JPY || realError >= PRECISION_BUDGET_JPY) throw precisionError();
 }
-function fixedUnpaid(due: bigint, paid: bigint, index: bigint): bigint {
-  const gap = due - paid;
-  // Both comparisons happen before output conversion. The tolerance is unchanged.
-  return gap <= FIXED_SHORTFALL_TOLERANCE && gap * FIXED_SCALE <= FIXED_SHORTFALL_TOLERANCE * index ? ZERO : gap;
+/** Enclose a nonnegative error on the fixed grid, including binary64 scaling roundoff. */
+function fixedErrorCeiling(error: number): bigint {
+  if (error === 0) return ZERO;
+  if (!(error > 0) || !Number.isFinite(error)) throw precisionError();
+  return BigInt(Math.ceil(error * FIXED_SCALE_NUMBER * (1 + 1e-12)));
+}
+function classifiedUnpaid(gap: bigint, gapError: number, index: FixedFactor, month: number, kind: "支出" | "費用"): bigint {
+  ensurePrecision(gap, gapError, index.value, index.error);
+  // With both precision budgets below 1e-8 JPY, a zero gap is safely below 1e-6 JPY.
+  if (gap === ZERO) return ZERO;
+  const error = fixedErrorCeiling(gapError), indexError = fixedErrorCeiling(index.error);
+  const indexLow = index.value - indexError, indexHigh = index.value + indexError;
+  if (indexLow <= ZERO) throw precisionError();
+  const upper = gap + error, lower = gap > error ? gap - error : ZERO;
+  // Cross-multiplication compares real gaps without rounding a quotient.
+  if (upper <= FIXED_SHORTFALL_TOLERANCE && upper * FIXED_SCALE <= FIXED_SHORTFALL_TOLERANCE * indexLow) return ZERO;
+  if (lower > FIXED_SHORTFALL_TOLERANCE || lower * FIXED_SCALE > FIXED_SHORTFALL_TOLERANCE * indexHigh) return gap;
+  throw new Error(`${month}月の${kind}合計が1マイクロ円の判定境界にあり、計算精度内で不足の有無を確定できません。試算全体を中止しました。不足割合は算出していません。`);
 }
 interface PlanningKernel {
   config: GoalPlanningConfig;
@@ -320,8 +337,8 @@ function walk(kernel: PlanningKernel, stockGross: readonly FixedFactor[], captur
       const feeDue = fixedMoney(proportionalFee + kernel.fixedFee);
       feePaidNominal = balance < feeDue ? balance : feeDue;
       const paidError = minimumError(balance, balanceError, feeDue, feeError);
-      ensurePrecision(feeDue - feePaidNominal, feeError + paidError, index.value, index.error);
-      feeUnpaidReal = fixedMoney(fixedQuotient(fixedUnpaid(feeDue, feePaidNominal, index.value), index.value));
+      const feeUnpaid = classifiedUnpaid(feeDue - feePaidNominal, feeError + paidError, index, month, "費用");
+      feeUnpaidReal = fixedMoney(fixedQuotient(feeUnpaid, index.value));
       const certainlyExhausted = feeDue - balance > ZERO && outputNumber(feeDue - balance) > feeError + balanceError;
       balance = fixedMoney(balance - feePaidNominal);
       balanceError = certainlyExhausted ? 0 : balanceError + paidError;
@@ -333,8 +350,7 @@ function walk(kernel: PlanningKernel, stockGross: readonly FixedFactor[], captur
     const dueError = due.reduce((sum, g) => sum + g.error, 0);
     const totalPaid = balance < totalDue ? balance : totalDue;
     const paidError = minimumError(balance, balanceError, totalDue, dueError);
-    ensurePrecision(totalDue - totalPaid, dueError + paidError, index.value, index.error);
-    const totalUnpaid = fixedUnpaid(totalDue, totalPaid, index.value);
+    const totalUnpaid = classifiedUnpaid(totalDue - totalPaid, dueError + paidError, index, month, "支出");
     const payments = allocatePayments(due.map((g) => ({ id: g.goal.id, amount: g.amount })), totalDue, totalPaid);
     for (let i = 0; i < due.length; i++) {
       const { goal, amount } = due[i];

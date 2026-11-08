@@ -8,7 +8,7 @@ import GoalPlanningGuide from "./GoalPlanningGuide";
 import EvidenceSummary from "./EvidenceSummary";
 const inputStyle = "mt-1 w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900";
 const buttonStyle = "rounded border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50";
-const yen = (v: number) => `${Math.round(v).toLocaleString("ja-JP")}円`;
+const yen = (v: number) => v > 0 && v < 1 ? "1円未満" : `${Math.round(v).toLocaleString("ja-JP")}円`;
 const ratio = (n: number, d: number) => `${(100 * n / d).toFixed(1)}% (${n}/${d}経路)`;
 function NumberField({ label, value, onChange, percent = false, step = "any" }: { label: string; value: number; onChange: (n: number) => void; percent?: boolean; step?: string }) {
   return <label className="block min-w-0 text-xs text-slate-700">{label}<input className={inputStyle} type="number" step={step} value={Number.isFinite(value) ? (percent ? Number((value * 100).toPrecision(15)) : value) : ""} onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value) / (percent ? 100 : 1))} /></label>;
