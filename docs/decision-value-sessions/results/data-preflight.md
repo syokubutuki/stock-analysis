@@ -32,3 +32,10 @@
 ## 追加の実取得と時点注意（2026-10-31）
 
 SEC submissions/CIK0000320193.jsonもHTTP200。Apple/AAPL/SIC3571、2025年10-K accession0000320193-25-000079、filed2025-10-31、acceptanceDateTime2025-10-31T10:01:26Z、reportDate2025-09-27。2023年10-Kはfiled2023-11-03に対しaccepted2023-11-02T22:08:27Z。受付時刻と実際の公開時刻を同一視しない。公式アクセス指針は一部の夕刻受付を翌営業日に配信すると説明する。公表日しか保証できないならpublishedAtは不明のまま、保守的な利用可能日とその根拠を別属性で保持する設計をS09で検討する。正確な時刻を捏造してS08の知識時点ゲートを通さない。
+
+## S10向け国内データの追加確認（2026-11-02）
+
+- JPXの[上場廃止銘柄一覧](https://www.jpx.co.jp/listing/stocks/delisted/)では廃止日、理由などを確認でき、掲載期間に上限がある。[上場銘柄一覧](https://www.jpx.co.jp/markets/statistics-equities/misc/01.html)は現行の掲載内容や直近の廃止情報を案内する。掲載されていることと、過去の任意の日の指数構成や最終の交換対価まで判明することは別である。
+- JPXの[サイト利用条件](https://www.jpx.co.jp/term-of-use/)には、許諾を例外として二次利用・再配信等について制限が記載される。今回の権限では掲載表を収集して製品へ同梱・自動配信しない。ユーザーが一次資料を確認できるリンクと、利用権限のある独自ファイルの端末内取込を区別する。[過去の市場データの公式案内](https://www.jpx.co.jp/markets/paid-info-equities/historical/)も参照。
+- 日経の[指数ライセンス案内](https://indexes.nikkei.co.jp/nkave/license/)と[表示利用](https://indexes.nikkei.co.jp/nkave/license/display_usage.html)は指数利用や構成情報の取得経路を区別している。指数名や現在の銘柄コードを持つことから、過去の構成データの一括再配信権限を推定しない。
+- これらはS10の予備調査。実際の収録期間、利用時点、終端の根拠と欠けている対価を別々に表示し、取込テストの成功を市場全体の時点データ取得成功と報告しない。
