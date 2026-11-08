@@ -1,4 +1,4 @@
-import { decisionViewHref } from "../decision-navigation";
+import { decisionViewHref, withComparisonLoss } from "../decision-navigation";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDecisionSnapshot, type DecisionContext } from "../decision-context";
@@ -133,4 +133,28 @@ test("R01 比較画面から戻ったとき横断条件を復元し、損失率�
   assert.equal(back.has("unexpected"), false);
   const direct = new URL(decisionViewHref(ctx, {}, "/decision/compare"), path);
   assert.equal(direct.searchParams.has("mode"), false);
+});
+
+test("R01 未指定の損失率は分析用の仮定だけに使い、明示した同じ値と区別する", () => {
+  const computed = withComparisonLoss(context);
+  assert.equal(computed.lossThreshold, -0.05);
+  assert.equal(context.lossThreshold, undefined);
+  assert.equal(new URL(decisionViewHref(context, {}), "http://localhost").searchParams.has("lossThreshold"), false);
+  const explicit = { ...context, lossThreshold: -0.05 };
+  assert.equal(withComparisonLoss(explicit), explicit);
+  assert.equal(new URL(decisionViewHref(explicit, {}), "http://localhost").searchParams.get("lossThreshold"), "-0.05");
+});
+
+test("R01 計算窓が足りる桁あふれを現在値・過去例・同日横断で区別する", () => {
+  const data = stock("7203.T", 7);
+  data.prices = data.prices.map((p, i) => ({ ...p, close: i < 5 ? 1e-200 : 1e200 }));
+  const ctx = { ...context, asOf: data.prices[6].time };
+  const basis = snapshot(data, ctx);
+  const history = buildHistoryPopulation(basis, ctx, "return-5", -5);
+  assert.equal(history.current, null);
+  assert.match(history.currentUnavailableReason!, /数値範囲/);
+  assert.match(history.exclusions.find((p) => p.date === data.prices[5].time)!.reason, /数値範囲/);
+  assert.match(history.exclusions.find((p) => p.date === data.prices[4].time)!.reason, /計算窓不足/);
+  const cross = buildCrossPopulation(basis, ctx, "return-5", -5, universe, { A: { name: "A", prices: data.prices } }, now);
+  assert.match(cross.exclusions.find((p) => p.ticker === "A")!.reason, /数値範囲/);
 });

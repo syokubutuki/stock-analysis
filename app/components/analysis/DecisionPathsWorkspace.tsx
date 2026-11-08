@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { decisionViewHref, populationViewParams } from "../../lib/decision-navigation";
+import { DEFAULT_COMPARISON_LOSS, decisionViewHref, populationViewParams, withComparisonLoss } from "../../lib/decision-navigation";
 import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { buildDecisionPaths, PATH_CONDITIONS, PATHS_VERSION, type PathCondition, type PathGroup } from "../../lib/decision-paths";
 import type { StockData } from "../../lib/types";
@@ -17,9 +17,8 @@ const box = "space-y-3 rounded-xl border border-slate-200 bg-white p-4";
 const fmt = (value: number | null, suffix = "%") => value === null ? "算出不可" : `${value.toFixed(2)}${suffix}`;
 const interval = (value: [number, number] | null, fraction = false) => value ? `${fmt(value[0] * (fraction ? 100 : 1))}〜${fmt(value[1] * (fraction ? 100 : 1))}` : "非表示";
 function readState() {
-  const raw = new URLSearchParams(window.location.search), params = new URLSearchParams(raw);
+  const params = new URLSearchParams(window.location.search);
   const defaultLower = !params.has("lossThreshold");
-  if (defaultLower) params.set("lossThreshold", "-0.05");
   const decision = parseDecisionContext(params), condition = params.get("condition") ?? "joint", upper = params.get("upperPct") ?? "5";
   const errors = decision.ok ? [] : [...decision.errors];
   for (const name of ["condition", "upperPct"]) if (params.getAll(name).length > 1) errors.push(`${name}が重複しています。`);
@@ -27,7 +26,7 @@ function readState() {
   if (!upper.trim() || !Number.isFinite(Number(upper)) || Number(upper) <= 0 || Number(upper) > 1000) errors.push("上側の終値閾値は0より大きく1000以下の%で指定してください。");
   const context = decision.ok ? decision.context : null;
   return { context, errors, condition: condition as PathCondition, upperPct: Number(upper), defaultLower,
-    values: { ...Object.fromEntries(serializeDecisionContext(context ?? defaultDecisionContext())), ...Object.fromEntries(raw), condition, upperPct: upper, lowerPct: context?.lossThreshold === undefined ? "-5" : String(context.lossThreshold * 100) } };
+    values: { ...Object.fromEntries(serializeDecisionContext(context ?? defaultDecisionContext())), ...Object.fromEntries(params), condition, upperPct: upper, lowerPct: String((context?.lossThreshold ?? DEFAULT_COMPARISON_LOSS) * 100) } };
 }
 
 export default function DecisionPathsWorkspace() {
@@ -55,7 +54,7 @@ export default function DecisionPathsWorkspace() {
   }, [ticker, key]);
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
-  const result = useMemo(() => snapshot?.ok && context ? buildDecisionPaths(snapshot, context, state.upperPct) : null, [snapshot, context, state.upperPct]);
+  const result = useMemo(() => snapshot?.ok && context ? buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct) : null, [snapshot, context, state.upperPct]);
   const baseline = result?.groups[0], active = result?.groups.find((group) => group.id === state.condition);
   const selected = active?.paths.find((path) => path.candidate.id === selectedId) ?? active?.paths[0];
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));

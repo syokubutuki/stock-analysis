@@ -26,6 +26,7 @@ export interface PopulationResult {
   threshold: number;
   settingsId: string;
   current: number | null;
+  currentUnavailableReason: string | null;
   observations: PopulationObservation[];
   exclusions: PopulationExclusion[];
   counts: { candidates: number; selfExcluded: number; excluded: number; adopted: number };
@@ -43,6 +44,13 @@ export function populationFeature(prices: readonly PricePoint[], index: number, 
   else if (indicator === "volatility-20") value = 100 * Math.sqrt(252) * std(window.slice(1).map((v, i) => Math.log(v / window[i])));
   else value = 100 * (window.at(-1)! / Math.max(...window) - 1);
   return Number.isFinite(value) ? value : null;
+}
+
+/** Called on date-aligned, validated eligible closes when populationFeature returned null. */
+function unavailableFeatureReason(availableCloses: number, indicator: PopulationIndicator): string {
+  const required = POPULATION_INDICATORS[indicator].closes;
+  if (availableCloses < required) return `計算窓不足（${required}有効終値が必要）`;
+  return "指標の計算が数値範囲を超えています。";
 }
 
 /** Midrank percentile; a lone comparison has no rank. Fractions are [0,1], values are percentage units. */
@@ -69,7 +77,7 @@ export function populationSettingsId(context: DecisionContext, indicator: Popula
 
 function result(snapshot: Snapshot, context: DecisionContext, indicator: PopulationIndicator, threshold: number, cohort: CohortSpec, observations: PopulationObservation[], exclusions: PopulationExclusion[], candidates: number, selfExcluded: number): PopulationResult {
   const current = populationFeature(snapshot.basis.eligiblePrices, snapshot.basis.eligiblePrices.length - 1, indicator);
-  return { cohort, indicator, threshold, settingsId: populationSettingsId(context, indicator, cohort.id, threshold), current, observations, exclusions,
+  return { cohort, indicator, threshold, settingsId: populationSettingsId(context, indicator, cohort.id, threshold), current, currentUnavailableReason: current === null ? unavailableFeatureReason(snapshot.basis.eligiblePrices.length, indicator) : null, observations, exclusions,
     counts: { candidates, selfExcluded, excluded: exclusions.length, adopted: observations.length }, stats: summarizePopulation(observations.map((p) => p.value), current, threshold) };
 }
 
@@ -81,7 +89,7 @@ export function buildHistoryPopulation(snapshot: Snapshot, context: DecisionCont
   // The display window limits observation origins. Earlier eligible rows may warm up their features.
   for (let index = first; index < prices.length - 1; index++) {
     const value = populationFeature(prices, index, indicator);
-    if (value === null) exclusions.push({ ticker: context.ticker, date: prices[index].time, reason: `計算窓不足（${POPULATION_INDICATORS[indicator].closes}有効終値が必要）` });
+    if (value === null) exclusions.push({ ticker: context.ticker, date: prices[index].time, reason: unavailableFeatureReason(index + 1, indicator) });
     else observations.push({ ticker: context.ticker, date: prices[index].time, value, name: snapshot.source.name });
   }
   return result(snapshot, context, indicator, threshold, { id: `${POPULATION_VERSION}:history`, kind: "same-instrument-history", unit: "過去の観測日", definition: "表示履歴内の同銘柄の過去。現在の最終利用日は除外し、計算の助走には時点内全履歴を使う。" }, observations, exclusions, snapshot.basis.historyPrices.length, 1);
@@ -101,7 +109,7 @@ export function buildCrossPopulation(snapshot: Snapshot, context: DecisionContex
     if (!peer.ok) { exclusions.push({ ticker: member.ticker, date: null, reason: peer.error }); continue; }
     if (peer.basis.lastCompleteDate !== date) { exclusions.push({ ticker: member.ticker, date: peer.basis.lastCompleteDate, reason: `基準日${date}の有効終値なし（前日補完しない）` }); continue; }
     const value = populationFeature(peer.basis.eligiblePrices, peer.basis.eligiblePrices.length - 1, indicator);
-    if (value === null) exclusions.push({ ticker: member.ticker, date, reason: `計算窓不足（${POPULATION_INDICATORS[indicator].closes}有効終値が必要）` });
+    if (value === null) exclusions.push({ ticker: member.ticker, date, reason: unavailableFeatureReason(peer.basis.eligiblePrices.length, indicator) });
     else observations.push({ ticker: member.ticker, date, value, name: stock.name, excludedInvalidClose: peer.basis.excludedInvalidClose });
   }
   return result(snapshot, context, indicator, threshold, { id: `${POPULATION_VERSION}:cross:${universe.id}:exclude-self`, kind: "same-time-cross-section", unit: "銘柄", definition: `${universe.label}の現行リストを過去へ適用。対象銘柄を除外し、${date}と完全一致する有効終値のある銘柄だけを採用。` }, observations, exclusions, members.length, selfExcluded);

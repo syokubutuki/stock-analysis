@@ -14,3 +14,9 @@ export function decisionViewHref(context: DecisionContext, values: Readonly<Reco
   for (const [key, value] of populationViewParams(values)) params.set(key, value);
   return `${path}?${params}`;
 }
+
+/** A missing user threshold stays missing on navigation; only the comparison uses this assumption. */
+export const DEFAULT_COMPARISON_LOSS = -0.05;
+export function withComparisonLoss(context: DecisionContext): DecisionContext {
+  return context.lossThreshold === undefined ? { ...context, lossThreshold: DEFAULT_COMPARISON_LOSS } : context;
+}

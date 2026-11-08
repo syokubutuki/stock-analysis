@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { decisionViewHref, populationViewParams } from "../../lib/decision-navigation";
+import { DEFAULT_COMPARISON_LOSS, decisionViewHref, populationViewParams, withComparisonLoss } from "../../lib/decision-navigation";
 import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { PATH_CONDITIONS, type PathCondition } from "../../lib/decision-paths";
 import { buildDecisionPolicies, DEFAULT_POLICY_SETTINGS, POLICY_LABELS, POLICIES_VERSION, REENTRY_RULES, validatePolicySettings, type PolicySettings } from "../../lib/decision-policies";
@@ -17,7 +17,6 @@ const box = "space-y-3 rounded-xl border border-slate-200 bg-white p-4";
 const fmt = (value: number | null, suffix = "%") => value === null ? "算出不可" : `${Number(value.toFixed(2)).toFixed(2)}${suffix}`;
 function readState() {
   const params = new URLSearchParams(window.location.search), defaultLower = !params.has("lossThreshold");
-  if (defaultLower) params.set("lossThreshold", "-0.05");
   const decision = parseDecisionContext(params), condition = params.get("condition") ?? "joint", upper = params.get("upperPct") ?? "5";
   const settings: PolicySettings = { initialCapital: Number(params.get("capital") ?? DEFAULT_POLICY_SETTINGS.initialCapital), costBps: Number(params.get("costBps") ?? DEFAULT_POLICY_SETTINGS.costBps), reentryRule: (params.get("rule") ?? DEFAULT_POLICY_SETTINGS.reentryRule) as PolicySettings["reentryRule"], reentryThresholdPct: Number(params.get("triggerPct") ?? DEFAULT_POLICY_SETTINGS.reentryThresholdPct), signalDeadline: Number(params.get("deadline") ?? DEFAULT_POLICY_SETTINGS.signalDeadline), reentryFraction: Number(params.get("allocationPct") ?? 100) / 100 };
   const errors = decision.ok ? [] : [...decision.errors];
@@ -30,7 +29,7 @@ function readState() {
   errors.push(...validatePolicySettings(settings));
   const context = decision.ok ? decision.context : null;
   return { context, condition: condition as PathCondition, upperPct: Number(upper), settings, errors, defaultLower,
-    values: { ...Object.fromEntries(serializeDecisionContext(context ?? defaultDecisionContext())), capital: String(settings.initialCapital), costBps: String(settings.costBps), rule: settings.reentryRule, triggerPct: String(settings.reentryThresholdPct), deadline: String(settings.signalDeadline), allocationPct: String(settings.reentryFraction * 100), ...Object.fromEntries(params), condition, upperPct: upper, lowerPct: String((context?.lossThreshold ?? -.05) * 100) } };
+    values: { ...Object.fromEntries(serializeDecisionContext(context ?? defaultDecisionContext())), capital: String(settings.initialCapital), costBps: String(settings.costBps), rule: settings.reentryRule, triggerPct: String(settings.reentryThresholdPct), deadline: String(settings.signalDeadline), allocationPct: String(settings.reentryFraction * 100), ...Object.fromEntries(params), condition, upperPct: upper, lowerPct: String((context?.lossThreshold ?? DEFAULT_COMPARISON_LOSS) * 100) } };
 }
 export default function DecisionPoliciesWorkspace() {
   const [state, setState] = useState(readState), [values, setValues] = useState<Record<string, string>>(state.values);
@@ -46,7 +45,7 @@ export default function DecisionPoliciesWorkspace() {
   }, [ticker, key]);
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
-  const result = useMemo(() => snapshot?.ok && context ? buildDecisionPolicies(snapshot, context, state.settings, state.condition, state.upperPct) : null, [snapshot, context, state.settings, state.condition, state.upperPct]);
+  const result = useMemo(() => snapshot?.ok && context ? buildDecisionPolicies(snapshot, withComparisonLoss(context), state.settings, state.condition, state.upperPct) : null, [snapshot, context, state.settings, state.condition, state.upperPct]);
   const selected = result?.cases.find((item) => item.id === selectedId) ?? result?.cases[0];
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));
   const submit = (event: FormEvent<HTMLFormElement>) => {

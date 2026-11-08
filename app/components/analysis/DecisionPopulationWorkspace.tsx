@@ -129,7 +129,7 @@ export default function DecisionPopulationWorkspace() {
           <h2 className="font-bold">{data?.name}（{ticker}）の現在値と基準日</h2>
           <p>判断日 {context.asOf} / 計算基準日 {snapshot.basis.lastCompleteDate} / 日付のずれ：{snapshot.basis.lastCompleteDate === context.asOf ? "なし" : "あり（休場・欠損・取得末尾・当日除外の区別は不明）"}</p>
           <p>現在値 <strong>{fmt(results[0]?.current ?? null, state.indicator === "volatility-20" ? "%/年" : "%")}</strong> — {POPULATION_INDICATORS[state.indicator].definition}</p>
-          {results[0]?.current === null && <p role="status" className="text-amber-800">対象銘柄の計算窓が不足しています。{POPULATION_INDICATORS[state.indicator].closes}有効終値が必要です。現在値・百分位は算出不可です。</p>}
+          {results[0]?.current === null && <p role="status" className="text-amber-800">対象銘柄の現在値を計算できません（{results[0].currentUnavailableReason}）。現在値・百分位は算出不可です。</p>}
           <p className="text-xs leading-6 text-slate-600">時点内の全有効終値 {snapshot.basis.eligiblePrices.length}本 / 比較起点の範囲 {snapshot.basis.historyPrices[0].time}〜{snapshot.basis.lastCompleteDate}（{snapshot.basis.historyPrices.length}本、希望最大{snapshot.coverage.requestedBars}本）。API取得全体 {snapshot.coverage.receivedStart}〜{snapshot.coverage.receivedEnd}（{snapshot.coverage.receivedCount}本）。APIは現在から最長10年で、過去判断日の前に10年分を確保する保証はありません。</p>
           <p className="text-xs leading-6 text-slate-600">現行リストを過去へ適用しています。時点構成は未取得で、生存者バイアスがあります。市場全体の代表標本でも、時価総額・流動性をそろえた「同規模」比較でもありません。銘柄群と対象銘柄が同業種かは利用者が確認してください。</p>
           <p className="text-xs leading-6 text-slate-600">取得全体の品質報告と、判断日までの計算範囲は別です。現在の調整・修復済み履歴を切り出しており、当時配信された値の再現ではありません。修復処理を含む取得全工程の先読み防止は保証しません。APIは古い履歴に退避する場合があり、配信鮮度・確定フラグは不明です。</p>
