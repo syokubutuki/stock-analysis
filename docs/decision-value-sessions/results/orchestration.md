@@ -18,16 +18,16 @@
 
 | ID | 状態 | 担当モデル・agent ID | worktree / branch | 基点 | 完成コミット | 受け入れ・統合・未解決 |
 |---|---|---|---|---|---|---|
-| S01 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s01、独立gpt-6-astra xhigh / /root/s01_review | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b、検証前提55bb6f9 | d37c96defb84e01b2e60024c866c9a0de5a96386（本体cb3a903） | 336tests/lint/build・desktop/narrow・独立70境界ケース/実動完了。P3文言をd37c96dで解消し監督diff確認。機能の統合はR01 |
-| S02 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d→da29b88 | 92e91de128aaa3aa4a1d9e8c0654ca34d593fc43（取得基盤e6b3929、テスト型補正5463b71） | lint0errors/347tests/build成功、8制御/実配信desktop/narrow。監督13独立検算成功、画像確認。R01正式レビュー・P3目盛り改善待ち |
-| S03 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de→5463b71 | f3248f4c1c2351a0183d7d80201ce9fbba876f89 | 359tests/lint/build・実配信desktop/narrow・親16検算成功、R01で正式独立レビュー |
-| S04 | 受け入れ済み（R01候補取込） | gpt-6.1-sol xhigh / /root/s04 | C:/Users/hikar/.codex/worktrees/dv-s04-policies/stock-analysis / codex/dv-s04-policies | f3248f4 | 88844457aae29515edd5eb0e187e8e8d860630c4 | 377tests/lint/build・実画面、900台帳と監督28検算。c11cb53へ取込済み。R01で正式独立レビュー |
-| R01 | レビュー待ち | Astra xhigh / /root/r01_review | dv-review-s08（detached）、親codex/decision-value | 88844457→c11cb53 | 候補f68807d298b9960c9a8ad2d033adbf95c12f209f | S01〜S04取込・閾値/画面遷移修正済み。正式独立レビューと実動判定待ち |
+| S01 | 統合済み | gpt-6.1-sol xhigh / /root/s01、独立gpt-6-astra xhigh / /root/s01_review | C:/Users/hikar/.codex/worktrees/dv-s01-foundation/stock-analysis / codex/dv-s01-foundation | e62d24b、検証前提55bb6f9 | d37c96defb84e01b2e60024c866c9a0de5a96386（本体cb3a903） | 336tests/lint/build・desktop/narrow・独立70境界ケース/実動完了。P3文言をd37c96dで解消し監督diff確認。R01で統合済み |
+| S02 | 統合済み | gpt-6.1-sol xhigh / /root/s02_resume | C:/Users/hikar/.codex/worktrees/dv-s02-population/stock-analysis / codex/dv-s02-population | d37c96d→da29b88 | 92e91de128aaa3aa4a1d9e8c0654ca34d593fc43（取得基盤e6b3929、テスト型補正5463b71） | lint0errors/347tests/build成功、8制御/実配信desktop/narrow。監督13独立検算成功、画像確認。R01正式レビュー・小標本目盛り修正済み |
+| S03 | 統合済み | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de→5463b71 | f3248f4c1c2351a0183d7d80201ce9fbba876f89 | 359tests/lint/build・実配信desktop/narrow・親16検算成功、R01正式独立レビュー・損失境界修正済み |
+| S04 | 統合済み | gpt-6.1-sol xhigh / /root/s04 | C:/Users/hikar/.codex/worktrees/dv-s04-policies/stock-analysis / codex/dv-s04-policies | f3248f4 | 88844457aae29515edd5eb0e187e8e8d860630c4 | 377tests/lint/build・実画面、900台帳と監督28検算。c11cb53へ取込済み。R01正式独立レビュー・損失境界修正済み |
+| R01 | 統合済み | Astra xhigh / /root/r01_review | dv-review-s08（detached）、親codex/decision-value | 88844457→c11cb53 | aa2efd902960017721207d0e6f03cf656d553a8b | 独立3指摘を修正、両幅16組の最終追試合格。382tests/lint/build、S05/S10へ引き渡し |
 | S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
-| S07 | レビュー待ち | 初稿Sol xhigh / /root/s07_resume、境界修正Astra xhigh / /root/s07_boundary_fix、独立Astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | 792ad3d70db3299e80a388846c9e1afad775019d（初候補c5e3957、ID補正b4241eb、精度v1.1=9876fa7） | v1.2の366tests/lint/build・実動済み。独立再レビュー中 |
+| S07 | 受け入れ済み | 初稿Sol xhigh / /root/s07_resume、境界修正Astra xhigh / /root/s07_boundary_fix、独立Astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | 792ad3d70db3299e80a388846c9e1afad775019d（初候補c5e3957、ID補正b4241eb、精度v1.1=9876fa7） | v1.2の366tests/lint/build・実動済み。独立135条件・Decimal 13,176項目・両画面幅21項目で受入れ。R02で統合 |
 | S08 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s08_fix、独立gpt-6-astra xhigh / /root/s08_review | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d→da29b88 | 7af6ed1c98fa12d3369983b2bfb3f65c20dc3871（初候補416ae20、P2修正f76eace） | 初回P2・追加P3解消。361tests/lint/build、最終独立540条件・1440/390実動成功。S09/R02へ |
-| S09 | 実行中 | gpt-6.1-sol xhigh / /root/s09 | C:/Users/hikar/.codex/worktrees/dv-s09-fundamentals/stock-analysis / codex/dv-s09-fundamentals | 7af6ed1 | — | SEC米国開示のserver境界、CSV/JSON、S08観測取込。時点契約案を監督確認 |
+| S09 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s09 | C:/Users/hikar/.codex/worktrees/dv-s09-fundamentals/stock-analysis / codex/dv-s09-fundamentals | 7af6ed1 | bb3057dfa6c59e318d1ee383944db998858a8a80 | SEC2社実配信・CSV/JSON・上書き/時点保護、377tests/lint/build、20実画面。R02で統合・S05への連結 |
 | S10 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 時点構成・終端データ権限を調査 |
 | R02 | 未着手 | astra xhigh | 独立レビュー専用 | 最終統合候補 | — | S06→S07→S09(S08含む)→S10統合、最終候補レビュー・必須検証 |
 
@@ -44,9 +44,9 @@
 
 ## 次の作業
 
-1. R01担当の指摘・実動証跡を確認し、必要な修正・再確認を終えてS05/S10へ引き渡す。
-2. S07境界修正の完成コミットを確認し、元の独立担当へ渡す。S09は時点・出典を維持した取り込みを検証する。
-3. S07は修正後に独立担当が再確認する。S09は承認済みのデータ契約で続行する。S05受け入れ後S06、各枝の統合後R02へ進む。
+1. R01受入れコミットからS05判断記録とS10時点構成を並行実装し、受入れ条件を確認する。
+2. S05は保存・所有者分離の独立レビュー後にS06へ渡す。
+3. R02はS06、S07、S09（S08含む）、S10を順に統合して最終候補を独立レビューする。
 
 ### 次工程worktreeの準備（2026-10-29の履歴、再開時に担当割当済み）
 
@@ -209,3 +209,11 @@ R01候補はf68807dのまま。380/380 tests、lintは0 errors/既存268 warning
 S07 v1.2の完成792ad3d70db3299e80a388846c9e1afad775019d（基点9876fa7、5ファイル）と結果を照合。前回は利用上限で自動承認審査を完了できず、独立レビュー作業場所の切替は未実行だった。今回は通常利用枠の回復を確認し、専用dv-review-s01を792ad3d detached/cleanに切り替え、元の独立Astra /root/s07_review へ数値・実動の再確認を割当。3291は明示割当待ち。
 
 S09 Sol /root/s09 が途中成果を引き継いだ。専用作業場所に実APIのAAPL 171観測・MSFT 153観測（いずれもHTTP 200）、対象外400、対象実装の374テスト・lint成功証跡。古いファイル読取や銘柄変更で選択が逆転しないこと、書出し再読込と列形式のCSVを修正・検証してから3219の画面確認を割り当てる。
+
+R01の独立画面はf68807dで実7203.T/両画面幅、34採用33完了1打切り、4画面履歴・再読込・部分失敗等を確認。R0・起点不明で「残り1日」とするP2を0258b79742e000dae12ff36497f75df20295efe6で修正。独立再確認待ち。独立数値検算も継続。3298返却、専有権はS07再レビュー3291、次はS09 port3219。S07の独立135条件で誤分類0・Decimal 13,176値確認成功。S09の実取得は監督も2社324観測を独立検算し単位変換差0、全件で不明の公開時刻を維持。
+
+S07は792ad3dで独立レビュー合格、監督受入れ。1440/390の21項目、起動した15 Worker全部終了、ページ・console error 0、/planning価格API 0。独立3291は停止・返却。R02までは別枝で未統合。S09 port3219へ画面専有を正式割当。R01は追加の「損失率未指定がリンクで明示−5%へ変わる」「S02数値範囲を窓不足とする」の2件をaa2efd902960017721207d0e6f03cf656d553a8bで修正。専用dv-review-s08を同コミットへ切替えた。最終必須checksと独立追試中。
+
+S09完成bb3057dfa6c59e318d1ee383944db998858a8a80（7af6ed1から16ファイル）を監督受入れ。377テスト・lintエラー0・build、両画面幅20項目、読込競合と復帰、端末ファイルのアップロード0件。監督が324観測のCSV/JSON往復と単位換算、既知公開のfixtureの観測計算、上書き元保持、過去へ変更した設定・不明時刻の拒否を完成コミットで再確認。利益理由への連結と全体独立レビューはR02、配当実績は未確認。S09専有3219は終了、R01最終追試の3298へ割当。R01最終コード候補aa2efd9で382テスト、lint0エラー/既存268警告、build152ページ成功。
+
+R01独立最終判定はaa2efd902960017721207d0e6f03cf656d553a8bで合格。1440/390の最終追試16組と数値再現のすべてが通過し、P0〜P3残存なし。監督受入れ、S01〜S04をローカル統合済みとし、S05/S10へ引き渡す。次はS05独立Astra gateの後S06、R02で全枝の最終統合・独立レビュー。実取得と対照fixture、将来観測待ちは分けて受け入れる。
