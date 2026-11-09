@@ -79,8 +79,19 @@ export function validateValuation(s: ValuationSettings): ValuationIssue[] {
       m.accountingPeriod?.start !== earnings.provenance.accountingPeriod?.start || m.accountingPeriod?.end !== earnings.provenance.accountingPeriod?.end) inapplicable("純利益と株式数の会計期間・連結/単体・会計基準が一致しません。");
     if (m.referenceDate > s.projectionStart || (m.accountingPeriod && m.accountingPeriod.end > s.projectionStart)) inapplicable("基準日・会計期末が予測起点より後です。将来の財務を現在値として使えません。");
   }
+  const financialSources = fundamentals.map((f) => (f.overriddenObservation?.provenance ?? f.provenance).observation?.financialEvidence).filter((e) => e !== undefined);
+  if (financialSources.length > 1 && financialSources.some((e) => e.issuerCik !== financialSources[0].issuerCik || e.ticker !== financialSources[0].ticker || e.accession !== financialSources[0].accession)) inapplicable("財務の発行体・銘柄・提出が一致しません。");
   for (const [, field] of valuationFields(s)) {
     const m = field.provenance;
+    const original = field.overriddenObservation?.provenance ?? m;
+    const financial = original.observation?.financialEvidence;
+    if (financial) {
+      const observation = original.observation!;
+      if (!s.knowledgeCutoff) inapplicable("財務由来の自己仮定にも元観測と照合する知識時点が必要です。");
+      if (financial.fiscalPeriodEnd > s.projectionStart || financial.filedDate > s.projectionStart) inapplicable("元財務の会計期末または提出日が予測起点より後です。自己仮定への変更でも過去へ持ち込めません。");
+      if (s.knowledgeCutoff && observation.publishedAt && Date.parse(observation.publishedAt) > Date.parse(s.knowledgeCutoff)) inapplicable("元財務の公開が知識時点より後です。自己仮定への変更でも適用できません。");
+      if (m.origin === "manual" && observation.publishedAt === null && s.knowledgeCutoff && Date.parse(observation.retrievedAt) > Date.parse(s.knowledgeCutoff)) inapplicable("公開不明の元財務を取得前の知識時点へコピーできません。独立した手入力は自己仮定です。");
+    }
     if (m.origin === "observed" || m.origin === "derived") {
       if (!s.knowledgeCutoff) inapplicable("観測値・計算値には公開時刻を照合する明示的な知識時点（offset付き日時）が必要です。");
       if (!m.observation || m.observation.publishedAt === null) inapplicable("公開時刻が不明の観測値・計算値は、この起点で既知と確認できないため適用できません。観測の由来は保持します。");
@@ -204,11 +215,14 @@ export function demoValuationSettings(): ValuationSettings {
     price: field(1500, "currency/share"), earnings: { route: "eps", eps: field(100, "currency/share", true) }, horizon: field(5, "years"), payout: field(0.3, "ratio"), targetAnnualReturn: field(0.08, "ratio"),
     scenarios: { bear: scenario(0, 10), base: scenario(0.05, 15), bull: scenario(0.1, 20) } };
 }
+// A UTF-16 code unit uses at most three UTF-8 bytes (surrogate pairs use fewer).
+export const VALUATION_JSON_MAX_CHARS = 200000;
+export const VALUATION_JSON_MAX_BYTES = VALUATION_JSON_MAX_CHARS * 3;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 /** Versioned settings only; derived results are recalculated. Incompatible bases may load, but never calculate. */
 export function parseValuationSettings(json: string): { ok: true; settings: ValuationSettings } | { ok: false; error: string } {
   try {
-    if (json.length > 200000) throw new Error("large");
+    if (json.length > VALUATION_JSON_MAX_CHARS) throw new Error("large");
     const s: unknown = JSON.parse(json);
     if (!record(s) || s.version !== 1 || s.modelVersion !== VALUATION_MODEL_VERSION || typeof s.label !== "string" || s.label.length > 200 ||
       typeof s.illustrative !== "boolean" || typeof s.companyType !== "string" || !["general", "bank", "other"].includes(s.companyType) || !isValuationDate(s.projectionStart) || !(s.knowledgeCutoff === null || isValuationTimestamp(s.knowledgeCutoff)) ||

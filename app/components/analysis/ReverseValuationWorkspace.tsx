@@ -5,12 +5,13 @@ import Link from "next/link";
 import {
   demoValuationSettings, parseValuationSettings, projectValuation, SCENARIO_KEYS, serializeValuationSettings,
   solveRequiredGrowth, solveRequiredPER, valuationFields, valuationSensitivity, VALUATION_MODEL_VERSION,
-  type ReverseSolution, type ScenarioKey, type ValuationResult, type ValuationSettings,
+  VALUATION_JSON_MAX_BYTES, type ReverseSolution, type ScenarioKey, type ValuationResult, type ValuationSettings,
 } from "../../lib/reverse-valuation";
 import { overrideValuationField, type ValuationField, type ValuationProvenance, type ValuationUnit } from "../../lib/valuation-provenance";
 import { decisionHref, parseDecisionContext } from "../../lib/decision-context";
 import EvidenceSummary from "./EvidenceSummary";
 import ReverseValuationGuide from "./ReverseValuationGuide";
+import FundamentalImport from "./FundamentalImport";
 
 const inputClass = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const buttonClass = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500";
@@ -48,7 +49,8 @@ function MetadataEditor({ title, field, onChange, price = false }: { title: stri
         <label className="block text-xs">{title} 年次会計期間の終了<input aria-label={`${title} 年次会計期間の終了`} type="date" className={inputClass} value={p.accountingPeriod?.end ?? ""} onChange={(e) => set("accountingPeriod", { kind: "annual", start: p.accountingPeriod?.start ?? "", end: e.target.value })} /></label>
       </>}
     </div>
-    {p.observation && <p className="mt-2 break-all text-xs">申告された観測元: {p.observation.provider} / 公開 {p.observation.publishedAt ?? "不明（適用不可）"} / 取得 {p.observation.retrievedAt} / 出典 {p.observation.sourceUrl} / 訂正識別 {p.observation.revisionId ?? "不明"}。この画面は出典を照合していません。</p>}
+    {p.observation?.financialEvidence && <p className="mt-2 break-all text-xs">財務原証拠: {JSON.stringify(p.observation.financialEvidence)} {field.overriddenObservation ? "元の観測と異なる自己仮定です。" : ""}</p>}
+    {p.observation && <p className="mt-2 break-all text-xs">申告された観測元: {p.observation.provider} / 公開 {p.observation.publishedAt ?? "不明（適用不可）"} / 取得 {p.observation.retrievedAt} / 出典 {p.observation.sourceUrl} / 訂正識別 {p.observation.revisionId ?? "不明"}。ファイルの出典は自己申告です。</p>}
   </fieldset>;
 }
 function Solution({ title, solution, growth }: { title: string; solution: ReverseSolution; growth?: boolean }) {
@@ -81,6 +83,7 @@ function projectionEnd(start: string, years: number) {
 }
 export default function ReverseValuationWorkspace() {
   const [settings, setSettings] = useState(demoValuationSettings);
+  const [beforeImport, setBeforeImport] = useState<ValuationSettings | null>(null);
   const [back] = useState(initialLink);
   const [json, setJson] = useState("");
   const [message, setMessage] = useState("");
@@ -117,7 +120,7 @@ export default function ReverseValuationWorkspace() {
   const file = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
     if (!selected) return;
-    try { if (selected.size > 200000) throw new Error("設定ファイルは200KB以下です。"); load(await selected.text()); }
+    try { if (selected.size > VALUATION_JSON_MAX_BYTES) throw new Error("設定ファイルは600KB以下、解析後20万UTF-16文字以下です。"); load(await selected.text()); }
     catch (e) { setStorageError(true); setMessage(e instanceof Error ? e.message : "ファイルを読めません。"); }
     event.target.value = "";
   };
@@ -135,7 +138,9 @@ export default function ReverseValuationWorkspace() {
       <section><p className="text-sm font-semibold text-blue-700">長期の前提を点検する</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">この価格で持つために必要な成長は？</h1><p className="mt-3 max-w-3xl text-sm leading-7 text-slate-600">現在価格・年次利益・配当・将来の評価倍率から、望む収益に必要な前提を逆算します。将来の確率や一つの適正価格を求めるものではありません。</p>
         {back.explicit && <p className="mt-2 text-xs text-slate-600">共通条件の対象メモ: {back.ticker}。価格・財務は引き継いでいません。以下の数値はこの銘柄の実データではありません。検討期間は営業日ではなく年単位で独立入力します。</p>}
       </section>
-      <aside className={`rounded-xl border p-4 text-sm leading-6 ${settings.illustrative ? "border-amber-300 bg-amber-50 text-amber-950" : "border-blue-200 bg-blue-50 text-blue-950"}`}><strong>{settings.illustrative ? "説明用の架空デモ値・モデル仮定" : "利用者が入力・読み込みした仮定（未監査）"}</strong><p>財務データの自動取得は未実装です。実企業データ・同業種分布・過去実績分布は表示していません。株価APIの調整基準が不明な値とEPSを自動で組み合わせません。</p></aside>
+      <aside className={`rounded-xl border p-4 text-sm leading-6 ${settings.illustrative ? "border-amber-300 bg-amber-50 text-amber-950" : "border-blue-200 bg-blue-50 text-blue-950"}`}><strong>{settings.illustrative ? "説明用の架空デモ値・モデル仮定" : "利用者が入力・読み込みした仮定（未監査）"}</strong><p>SEC米国2社の年次財務と権限のあるファイルを下の取込欄で確認できます。価格は手入力の仮定です。公開時刻・株式基準が不明の観測は算出不可で、同業種・過去実績分布はありません。</p></aside>
+      <FundamentalImport onImport={(next) => { setBeforeImport(settings); setSettings(next); setStorageError(false); setMessage("発行体の新しい評価を作りました。成長率・倍率・配当性向は初期仮定です。取込前の評価は一時退避しています。"); }} />
+      {beforeImport && <button className={buttonClass} onClick={() => { setSettings(beforeImport); setBeforeImport(null); setMessage("取込前の評価へ戻しました。端末保存は変更していません。"); }}>取込前の評価へ戻す</button>}
       <section aria-label="評価の入力" className="space-y-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
         <h2 className="text-lg font-bold">1. 現在の価格と利益の基準</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -179,7 +184,7 @@ export default function ReverseValuationWorkspace() {
           <details><summary className="cursor-pointer text-sm font-semibold text-blue-700">基本シナリオの年別計算を確認</summary><div className="mt-3 overflow-x-auto"><table className="w-full min-w-[430px] text-right text-xs"><thead><tr><th className="p-2 text-left">起点から</th><th>EPS</th><th>年末配当</th><th>保持現金累計</th>{!epsRoute && <><th>純利益（百万）</th><th>株式数（百万）</th></>}</tr></thead><tbody>{base.years.map((year) => <tr key={year.year} className="border-t border-slate-100"><th className="p-2 text-left">{year.year}年</th><td>{num(year.eps)}</td><td>{num(year.dividend)}</td><td>{num(year.cumulativeDividends)}</td>{!epsRoute && <><td>{num(year.netIncome!)}</td><td>{num(year.shares!)}</td></>}</tr>)}</tbody></table></div></details>
         </section>
       </>}
-      <EvidenceSummary evidence={{ method: "model-assumption", statement: "利用者が置いた利益成長・株式数変化・配当・倍率を、限定した数式で試算しています。正利益の一般事業会社に限ります。", modelVersion: VALUATION_MODEL_VERSION, settingsId: "画面の入力と設定JSONで再現", comparison: "同じ価格・期間・配当性向の3仮定と成長/倍率感度。観測分布との比較なし。", performance: { status: "unmeasured", description: "投資効果、時系列を分けた検証、前向き成績は未計測" }, limitations: ["配当現金保持・再投資なし・税/費用0。年率は終端総資産CAGRでIRRではありません。", "財務データの自動取得・同業種/過去の実績分布なし。由来情報は利用者の申告で未監査。", "成長率・配当・買戻しの財源制約や実現確率をモデル化していません。"] }} />
+      <EvidenceSummary evidence={{ method: "model-assumption", statement: "利用者が置いた利益成長・株式数変化・配当・倍率を、限定した数式で試算しています。正利益の一般事業会社に限ります。", modelVersion: VALUATION_MODEL_VERSION, settingsId: "画面の入力と設定JSONで再現", comparison: "同じ価格・期間・配当性向の3仮定と成長/倍率感度。観測分布との比較なし。", performance: { status: "unmeasured", description: "投資効果、時系列を分けた検証、前向き成績は未計測" }, limitations: ["配当現金保持・再投資なし・税/費用0。年率は終端総資産CAGRでIRRではありません。", "SECは米国2社の年次3タグのみ。正確な公開時刻・株式基準不明。同業種/過去分布なし。ファイル由来は自己申告で未監査。", "成長率・配当・買戻しの財源制約や実現確率をモデル化していません。"] }} />
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-6"><h2 className="text-lg font-bold">設定の保存・読み込み</h2><p className="text-sm text-slate-600">値と各入力の由来・単位・基準情報を保存します。結果は読込後に再計算します。端末保存はこのブラウザだけです。</p>
         <div className="flex flex-wrap gap-2"><button className={buttonClass} onClick={() => save()}>この端末に保存</button><button className={buttonClass} onClick={() => { try { const saved = localStorage.getItem("sa:valuation:v1"); if (saved) load(saved); else { setStorageError(false); setMessage("この端末に保存設定はありません。"); } } catch { setStorageError(true); setMessage("端末の保存領域を読めません。JSONで読み込んでください。"); } }}>保存を読込</button><button className={buttonClass} onClick={() => save(true)}>JSONをダウンロード</button><button className={buttonClass} onClick={() => { setSettings(demoValuationSettings()); setStorageError(false); setMessage("架空デモ値に戻しました。端末保存は変更していません。"); }}>架空デモに戻す</button></div>
         <label className="block text-sm font-medium">設定JSON<input aria-label="設定JSONファイル" type="file" accept="application/json,.json" className="mt-2 block w-full text-xs" onChange={file} /><textarea aria-label="設定JSON" className={`${inputClass} h-36 font-mono text-xs`} value={json} onChange={(e) => setJson(e.target.value)} placeholder="設定JSONを貼り付けるか、保存して表示してください" /></label>

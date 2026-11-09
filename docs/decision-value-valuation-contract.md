@@ -65,3 +65,9 @@ S01共通型は変更しない。実装は `app/lib/reverse-valuation.ts` と `a
 S09はこの契約に適合する財務値を取得後に接続する。権利/アクセス可能性と時点・単位・連結範囲・会計期間・株数基準を確認し、取得できない基準を推定して埋めない。SEC等の開示に接続できても、分割/EPS/価格の基準や公開時刻が不足すれば適用不可を維持する。基準の分からないstock API価格の自動利用は不可。S08は市場/銘柄に応じたlive adapterを実装していない。利用できるデータ源については監督の`docs/decision-value-sessions/results/data-preflight.md`をS09が参照する。
 
 R02は`/valuation`への共通入口を配線する。現画面からはS01の`decisionHref`を使って判断の入口へ戻れる。URL共通条件は戻りリンクに保持するだけで、tickerを表示してもデモ財務をその銘柄に結び付けず、S01のhorizonを年へ変換しない。S02/S07/ledger/共通入口/共有型は変更しない。
+
+## S09で加えた後方互換拡張
+
+`observation.financialEvidence` はoptionalで、米国年次財務のissuer/CIK/ticker、原数値/単位とmillion変換、会計期間、提出/再掲/訂正、受付/取得時点、利用権限を厳密検証して保持する。S08の既存generic入力・schema 1・端末保存キーは維持。新規取得と取込の契約は [財務データ契約](fundamental-data-contract.md) を参照。
+
+financialEvidenceを持つ自己仮定は元財務の時点保護を再検査する。提出/期末/既知公開が未来の値、または公開不明で取得前の知識時点へ戻した値は、予測起点の編集や設定復元後も計算不可。独立した本人の手入力は過去の観測証拠ではない。S08設定は従来の20万UTF16文字を維持し、UTF8ファイル上限600,000bytesを使って貼付/書出し/再取込を揃える。
