@@ -1,6 +1,6 @@
 # 判断支援計画・監督進行記録
 
-最終更新: 2026-11-09 (Asia/Tokyo)。管理者: 親監督のみ。
+最終更新: 2026-11-10 (Asia/Tokyo)。管理者: 親監督のみ。
 
 ## 目的・実行条件
 
@@ -23,12 +23,12 @@
 | S03 | 統合済み | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de→5463b71 | f3248f4c1c2351a0183d7d80201ce9fbba876f89 | 359tests/lint/build・実配信desktop/narrow・親16検算成功、R01正式独立レビュー・損失境界修正済み |
 | S04 | 統合済み | gpt-6.1-sol xhigh / /root/s04 | C:/Users/hikar/.codex/worktrees/dv-s04-policies/stock-analysis / codex/dv-s04-policies | f3248f4 | 88844457aae29515edd5eb0e187e8e8d860630c4 | 377tests/lint/build・実画面、900台帳と監督28検算。c11cb53へ取込済み。R01正式独立レビュー・損失境界修正済み |
 | R01 | 統合済み | Astra xhigh / /root/r01_review | dv-review-s08（detached）、親codex/decision-value | 88844457→c11cb53 | aa2efd902960017721207d0e6f03cf656d553a8b | 独立3指摘を修正、両幅16組の最終追試合格。382tests/lint/build、S05/S10へ引き渡し |
-| S05 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 保存仕様・不変性・所有者分離の独立レビュー必須 |
+| S05 | 実行中 | Sol xhigh / /root/s05、独立Astra xhigh / /root/s05_review | dv-s05-records / codex/dv-s05-records | b0075c7（コードaa2efd9） | — | 保存・所有者分離の契約を承認し実装中。独立担当は反例を準備 |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
 | S07 | 受け入れ済み | 初稿Sol xhigh / /root/s07_resume、境界修正Astra xhigh / /root/s07_boundary_fix、独立Astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | 792ad3d70db3299e80a388846c9e1afad775019d（初候補c5e3957、ID補正b4241eb、精度v1.1=9876fa7） | v1.2の366tests/lint/build・実動済み。独立135条件・Decimal 13,176項目・両画面幅21項目で受入れ。R02で統合 |
 | S08 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s08_fix、独立gpt-6-astra xhigh / /root/s08_review | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d→da29b88 | 7af6ed1c98fa12d3369983b2bfb3f65c20dc3871（初候補416ae20、P2修正f76eace） | 初回P2・追加P3解消。361tests/lint/build、最終独立540条件・1440/390実動成功。S09/R02へ |
-| S09 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s09 | C:/Users/hikar/.codex/worktrees/dv-s09-fundamentals/stock-analysis / codex/dv-s09-fundamentals | 7af6ed1 | bb3057dfa6c59e318d1ee383944db998858a8a80 | SEC2社実配信・CSV/JSON・上書き/時点保護、377tests/lint/build、20実画面。R02で統合・S05への連結 |
-| S10 | 未着手 | sol xhigh | 未割当 | R01統合後 | — | 時点構成・終端データ権限を調査 |
+| S09 | 修正中 | gpt-6.1-sol xhigh / /root/s09 | C:/Users/hikar/.codex/worktrees/dv-s09-fundamentals/stock-analysis / codex/dv-s09-fundamentals | 7af6ed1 | 初稿bb3057dfa6c59e318d1ee383944db998858a8a80 | 通常フローと実取得確認済み。追加の独立点検で元資料欠落・時点/単位矛盾を再現し受入れ保留、修正・再確認後R02 |
+| S10 | 実行中 | Sol xhigh / /root/s10 | dv-s10-universe / codex/dv-s10-universe | b0075c7（コードaa2efd9） | — | 構成・公表・改訂・価格/終端欠測の契約を承認し実装中 |
 | R02 | 未着手 | astra xhigh | 独立レビュー専用 | 最終統合候補 | — | S06→S07→S09(S08含む)→S10統合、最終候補レビュー・必須検証 |
 
 ## 検証・資源
@@ -217,3 +217,17 @@ S07は792ad3dで独立レビュー合格、監督受入れ。1440/390の21項目
 S09完成bb3057dfa6c59e318d1ee383944db998858a8a80（7af6ed1から16ファイル）を監督受入れ。377テスト・lintエラー0・build、両画面幅20項目、読込競合と復帰、端末ファイルのアップロード0件。監督が324観測のCSV/JSON往復と単位換算、既知公開のfixtureの観測計算、上書き元保持、過去へ変更した設定・不明時刻の拒否を完成コミットで再確認。利益理由への連結と全体独立レビューはR02、配当実績は未確認。S09専有3219は終了、R01最終追試の3298へ割当。R01最終コード候補aa2efd9で382テスト、lint0エラー/既存268警告、build152ページ成功。
 
 R01独立最終判定はaa2efd902960017721207d0e6f03cf656d553a8bで合格。1440/390の最終追試16組と数値再現のすべてが通過し、P0〜P3残存なし。監督受入れ、S01〜S04をローカル統合済みとし、S05/S10へ引き渡す。次はS05独立Astra gateの後S06、R02で全枝の最終統合・独立レビュー。実取得と対照fixture、将来観測待ちは分けて受け入れる。
+
+R01の合格記録をb0075c7e2d2da0349c45283fc3cd6102851ac605で保存。実装候補aa2efd9からの追加は受入れ文書のみ。S05専用dv-s05-records/codex/dv-s05-recordsとS10専用dv-s10-universe/codex/dv-s10-universeをこのコミットから作成し、両方cleanを確認した。各担当Sol xhigh（forkなし）を起動した。
+
+S05の保存・時点契約を確認。選んだ/見送った方針・理由・実観測したS02〜S04の値・元条件と既定仮定を分けて凍結。server時刻と最初の評価対象足を区別。匿名owner単位の不可変記録と追記、冪等/409、DB503・オフライン復帰、unknownや過去入力を前向きに格上げしない。現行owner実装とデータフローの反例事前点検を別Astra xhigh /root/s05_review に割当（dv-review-s01 detached b0075c7、最終候補受領後に正式レビュー）。S05 port3215、S10 port3220。現時点のブラウザ専有者なし。
+
+S10は [from,to) の在籍、発効・公表・訂正・取得時点を別保持し、会社ID1票、証券・コードと価格の対応を確認する。曖昧な同一時点複数証券/コード再使用/交換対価・廃止価格不明は明示し、当日の候補を未来の終端有無で選ばない。正当なローカルファイルの出典・収録範囲・内容IDを表示。S02は当時の集合を切替可能、S03は実際に成立する同銘柄経路のみ。S09/S10の外部データは契約なし、公式サイトからの無断一括取り込みは行わない。
+
+### 2026-11-10 未完了工程の再開
+
+S05/S10/S09補足レビューを元の担当で再開。S05は保存SQL・API・凍結/点検が実装中、入力enumの配列による変換や同期由来の格上げを防ぐよう指示。S10は区間・構成ファイル/比較ロジックの途中成果あり。監督の別fixtureで将来公表の訂正・新証券を過去選定に使わないことを確認し、取得日より後に公表された記録を含む矛盾ファイルを修正対象とした。
+
+S09は追加独立Astra xhigh /root/s09_review（dv-review-s08 detached bb3057d）の反例で受入れを再度保留にした。壊れた設定で元資料の金融証拠を片側だけ削る、取得時刻を提出/受付より前に置く、NI/株数の元資料を別指標/年度に差し替える、同一提出内に異なるEPSを並べるケース。結果・修正条件はS09-review.md。正常なSEC取得とCSV/JSON検証の確認範囲は保持する。
+
+11/10夕方、通常利用可を確認し、S05/S10とS09修正の元担当を再開。S05の途中実装の製品SQLを監督がPGlite（18.6）で照合。同owner同IDの4並列作成は1件、別owner同IDは独立、同内容の再送は元のserver時刻を保持、変更payloadは競合、別ownerの単件読取/追記は拒否、別追記2件はどちらも残った（tmp-review/s05-supervisor-db.mjs）。HTTP輸送・画面・最終候補は未確認。実7203.TでR1の記録1件が初稿では2157464文字、送信前の二重保持4315012文字となり、必要な凍結要約へ圧縮する。所有者切替と書込の間の競合はサーバーのscope前提条件と端末側の原子的なqueue更新で対処する。S09の差戻しP1×3/P2×2は元担当に修正・独立追試を指示済み。ブラウザ専有はS10、port3220。S05/S09は画面以外を続行する。
