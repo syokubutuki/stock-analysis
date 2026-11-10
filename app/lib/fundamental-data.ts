@@ -1,4 +1,4 @@
-import { isValuationDate, isValuationTimestamp, validValuationField, overrideValuationField, type ValuationField, type FinancialEvidence } from "./valuation-provenance";
+import { isValuationDate, isValuationTimestamp, validValuationField, overrideValuationField, financialSetIssue, type ValuationField, type FinancialEvidence } from "./valuation-provenance";
 import { demoValuationSettings, type ValuationSettings } from "./reverse-valuation";
 
 export const SEC_COMPANIES = [{ ticker: "AAPL", cik: "0000320193", name: "Apple Inc." }, { ticker: "MSFT", cik: "0000789019", name: "Microsoft Corporation" }] as const;
@@ -24,8 +24,7 @@ export function validFundamentalField(v: unknown): v is ValuationField {
   if (!e) return false;
   return p.unit === METRICS[e.metric].unit && p.currency === "USD" && p.accountingStandard === "US-GAAP" && p.referenceDate === e.fiscalPeriodEnd &&
     p.accountingPeriod?.start === e.fiscalPeriodStart && p.accountingPeriod.end === e.fiscalPeriodEnd &&
-    v.value === e.rawValue / (e.conversion === "identity" ? 1 : 1000000) && p.observation!.revisionId === e.accession &&
-    (p.observation!.publishedAt === null || (p.observation!.publishedAt.slice(0, 10) >= e.filedDate && Date.parse(p.observation!.publishedAt) <= Date.parse(p.observation!.retrievedAt)));
+    v.value === e.rawValue / (e.conversion === "identity" ? 1 : 1000000) && p.observation!.revisionId === e.accession;
 }
 export function parseFundamentalJSON(text: string): FundamentalBundle {
   if (text.length > 600000) throw new Error("観測ファイルは60万文字以下です。");
@@ -35,7 +34,9 @@ export function parseFundamentalJSON(text: string): FundamentalBundle {
     !Array.isArray(v.issues) || v.issues.length > 50 || !v.issues.every((s) => typeof s === "string" && s.length <= 1000) || !record(v.coverage) ||
     !Number.isInteger(v.coverage.received) || (v.coverage.received as number) < v.observations.length || !Number.isInteger(v.coverage.excluded) || (v.coverage.excluded as number) < 0 ||
     typeof v.coverage.truncated !== "boolean" || typeof v.coverage.recentSubmissionsOnly !== "boolean" || v.coverage.historyComplete !== false) throw new Error("観測の型・発行体・期間・原単位・出典・利用権限の必須項目が不正です。");
-  return v as unknown as FundamentalBundle;
+  const bundle = v as unknown as FundamentalBundle;
+  const issue = financialSetIssue(bundle.observations); if (issue) throw new Error(issue);
+  return bundle;
 }
 export const FUNDAMENTAL_CSV_COLUMNS = ["issuerCik", "ticker", "issuerName", "metric", "rawValue", "rawUnit", "fiscalPeriodStart", "fiscalPeriodEnd", "accession", "form", "filedDate", "publishedAt", "retrievedAt", "acceptedAt", "reportingScope", "accountingStandard", "shareClass", "splitBasis", "sourceUrl", "apiUrl", "license", "provider", "revision", "priceBasis"] as const;
 function flatCSVObservation(row: string[]): ValuationField {
@@ -120,6 +121,7 @@ export function normalizeSECConcept(raw: unknown, metric: Metric, company: typeo
 /** Selection is individual-accession based: no most-recent row silently overwrites an older one. */
 export function fundamentalTimingIssue(field: ValuationField, cutoff: string | null, asOf: string, manualCopy: boolean): string | null {
   if (!cutoff || !isValuationTimestamp(cutoff) || cutoff.slice(0, 10) !== asOf) return "予測起点と同じ日のoffset付き知識時点を入力してください。";
+  if (!validFundamentalField(field)) return "財務の指標・単位・期間・既知時点が不正です。";
   const e = evidence(field), o = field.provenance.observation!;
   if (e.fiscalPeriodEnd > asOf || e.filedDate > asOf) return "会計期末または提出日が判断時点より後です。仮定へのコピーもできません。";
   if (o.publishedAt && Date.parse(o.publishedAt) > Date.parse(cutoff)) return "公開が知識時点より後です。仮定へのコピーもできません。";
@@ -127,16 +129,23 @@ export function fundamentalTimingIssue(field: ValuationField, cutoff: string | n
   return null;
 }
 /** Ambiguous share candidates are rejected; input order must never choose a value. */
-export function selectFundamentalEarnings(bundle: FundamentalBundle, field: ValuationField, route: "eps" | "net-income"): ValuationField[] {
+export function selectFundamentalEarnings(bundle: FundamentalBundle, field: ValuationField, route: "eps" | "net-income", sharesIndex?: number): ValuationField[] {
+  if (!bundle.observations.every(validFundamentalField)) throw new Error("財務の観測に不正な識別・指標・時点があります。");
+  const issue = financialSetIssue(bundle.observations); if (issue) throw new Error(issue);
+  if (!bundle.observations.includes(field)) throw new Error("選択した観測が取込データにありません。");
   if (route === "eps") return [field];
   const e = evidence(field);
   const candidates = bundle.observations.filter((f) => { const x = evidence(f); return x.metric === "diluted-weighted-shares" && x.issuerCik === e.issuerCik && x.ticker === e.ticker && x.accession === e.accession && x.fiscalPeriodStart === e.fiscalPeriodStart && x.fiscalPeriodEnd === e.fiscalPeriodEnd; });
-  if (candidates.length !== 1) throw new Error(candidates.length ? "同じ発行体・期間・提出の株数候補が複数あり曖昧です。元資料を照合し、正当な1件に整理してください。" : "同じ発行体・期間・提出の希薄化後期中加重平均株式数がありません。");
-  return [field, candidates[0]];
+  const selected = sharesIndex === undefined ? undefined : bundle.observations[sharesIndex];
+  if (sharesIndex !== undefined && (!Number.isInteger(sharesIndex) || !selected || !candidates.includes(selected))) throw new Error("選択した株数は同じ発行体・期間・提出の候補ではありません。");
+  if (candidates.length > 1 && (!selected || !candidates.includes(selected))) throw new Error("同じ発行体・期間・提出の株数候補が複数あります。出典・取得時点を確認して1件を明示選択してください。");
+  if (!candidates.length) throw new Error("同じ発行体・期間・提出の希薄化後期中加重平均株式数がありません。");
+  return [field, selected && candidates.includes(selected) ? selected : candidates[0]];
 }
 export interface FundamentalImportOptions { issuerCik: string; ticker: string; asOf: string; cutoff: string; price: number; currency: string; shareClass: string; splitBasis: string; scope: "consolidated" | "standalone"; manualCopy: boolean }
 export function createFundamentalValuation(fields: ValuationField[], options: FundamentalImportOptions): ValuationSettings {
   if (fields.length < 1 || fields.length > 2 || !fields.every(validFundamentalField)) throw new Error("有効なEPS、または純利益と希薄化後期中加重平均株式数が必要です。");
+  const setIssue = financialSetIssue(fields); if (setIssue) throw new Error(setIssue);
   const first = evidence(fields[0]);
   for (const f of fields) {
     const e = evidence(f);

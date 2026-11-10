@@ -102,7 +102,10 @@ test("S08で起点変更・JSON復元を経ても元財務を過去へ戻せな�
   const result = projectValuation(restored.settings); assert.equal(result.ok, false); if (result.ok) return;
   assert.ok(result.issues.some((i) => /取得前/.test(i.message)));
   if (s.earnings.route !== "eps") return;
-  s.earnings.eps.overriddenObservation!.provenance.observation!.publishedAt = "2025-02-03T00:00:00Z";
+  for (const p of [s.earnings.eps.provenance, s.earnings.eps.overriddenObservation!.provenance]) {
+    p.observation!.publishedAt = "2025-02-03T00:00:00Z";
+    p.observation!.retrievedAt = "2025-02-04T00:00:00Z";
+  }
   const future = projectValuation(s); assert.equal(future.ok, false); if (!future.ok) assert.ok(future.issues.some((i) => /公開/.test(i.message)));
   s.projectionStart = "2025-01-31"; s.knowledgeCutoff = "2025-01-31T00:00:00Z"; s.price.provenance.referenceDate = s.projectionStart;
   const filing = projectValuation(s); assert.equal(filing.ok, false); if (!filing.ok) assert.ok(filing.issues.some((i) => /提出日/.test(i.message)));
@@ -149,7 +152,7 @@ test("株数の複数候補は行順に依存せず拒否", () => {
   b.observations.push(duplicate); b.coverage.received++;
   for (const observations of [b.observations, [...b.observations].reverse()]) {
     const next = { ...b, observations };
-    assert.throws(() => selectFundamentalEarnings(next, b.observations[1], "net-income"), /複数/);
+    assert.throws(() => selectFundamentalEarnings(next, b.observations[1], "net-income"), /矛盾/);
   }
   const single = fixture(); assert.deepEqual(selectFundamentalEarnings(single, single.observations[1], "net-income"), single.observations.slice(1));
 });

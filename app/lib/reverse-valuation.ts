@@ -1,4 +1,4 @@
-import { isValuationDate, isValuationTimestamp, validValuationField, type ValuationField, type ValuationProvenance, type ValuationUnit } from "./valuation-provenance";
+import { isValuationDate, isValuationTimestamp, validValuationField, financialSetIssue, type ValuationField, type ValuationProvenance, type ValuationUnit } from "./valuation-provenance";
 
 export const VALUATION_MODEL_VERSION = "eps-cash-per-v1";
 export const GROWTH_RANGE = [-0.9, 1] as const;
@@ -56,6 +56,9 @@ export function validateValuation(s: ValuationSettings): ValuationIssue[] {
     if (!validValuationField(field)) invalid(`${name}: 有限数と有効な由来・基準情報が必要です。`);
     else if (field.provenance.unit !== unit) inapplicable(`${name}: 単位が${unit}と一致しません。`);
   }
+  if (issues.some((i) => i.kind === "invalid")) return issues;
+  const financialIssue = financialSetIssue(valuationFields(s).map(([, field]) => field));
+  if (financialIssue) invalid(financialIssue);
   if (issues.some((i) => i.kind === "invalid")) return issues;
   if (!(s.price.value > 0)) invalid("現在価格は正の値が必要です。");
   if (!Number.isInteger(s.horizon.value) || s.horizon.value < 1 || s.horizon.value > 30) invalid("検討年数は1〜30の整数です。");
@@ -229,7 +232,8 @@ export function parseValuationSettings(json: string): { ok: true; settings: Valu
       !record(s.earnings) || typeof s.earnings.route !== "string" || !["eps", "net-income"].includes(s.earnings.route) || !record(s.scenarios) ||
       !SCENARIO_KEYS.every((key) => record(s.scenarios) && record(s.scenarios[key]) && ["growth", "dilution", "terminalPER"].every((property) => validValuationField((s.scenarios as Record<string, Record<string, unknown>>)[key][property])))) throw new Error("shape");
     const settings = s as unknown as ValuationSettings;
-    if (!valuationFields(settings).every(([, field]) => validValuationField(field))) throw new Error("field");
+    if (!valuationFields(settings).every(([, field, unit]) => validValuationField(field) && (!field.provenance.observation?.financialEvidence || field.provenance.unit === unit))) throw new Error("field");
+    if (financialSetIssue(valuationFields(settings).map(([, field]) => field))) throw new Error("financial-source");
     return { ok: true, settings };
   } catch { return { ok: false, error: "読込できません。対応する版の設定JSONと、各値・単位・基準情報（年次会計期間は350〜371日）を確認してください。" }; }
 }

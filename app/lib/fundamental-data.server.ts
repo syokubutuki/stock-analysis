@@ -1,4 +1,5 @@
 import "server-only";
+import { financialSetIssue } from "./valuation-provenance";
 import { createSECReader } from "./fundamental-transport";
 import { SEC_COMPANIES, METRICS, FUNDAMENTAL_LIMIT, normalizeSECConcept, type FundamentalBundle, type Metric } from "./fundamental-data";
 
@@ -27,6 +28,7 @@ async function retrieve(ticker: string): Promise<FundamentalBundle> {
       observations.push(...normalized.fields); received += normalized.received; excluded += normalized.excluded;
     } catch (e) { issues.push(`${METRICS[metric].label}: ${e instanceof Error ? e.message : "取得失敗"}`); }
   }
+  const integrityIssue = financialSetIssue(observations); if (integrityIssue) throw new Error(integrityIssue);
   observations.sort((a, b) => b.provenance.referenceDate.localeCompare(a.provenance.referenceDate) || b.provenance.observation!.financialEvidence!.filedDate.localeCompare(a.provenance.observation!.financialEvidence!.filedDate));
   const truncated = observations.length > FUNDAMENTAL_LIMIT;
   if (truncated) issues.push(`年次観測を最新${FUNDAMENTAL_LIMIT}件に制限しました。`);
