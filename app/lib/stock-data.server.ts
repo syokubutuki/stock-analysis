@@ -1,5 +1,6 @@
 import "server-only";
 
+import { PRICE_PAYLOAD_VERSION } from "./chart-quote";
 import { getCache } from "@vercel/functions";
 import {
   repairPriceGlitches,
@@ -9,7 +10,6 @@ import {
 import { fetchStockSource, type StockRange } from "./stock-source.server";
 import type { PricePoint, StockData } from "./types";
 
-const STOCK_CACHE_SCHEMA_VERSION = 1;
 const STOCK_CACHE_FRESH_MS = 8 * 60 * 60 * 1000;
 const STOCK_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PRICE_SIGNIFICANT_DIGITS = 8;
@@ -61,7 +61,7 @@ function logSanity(ticker: string, report: PriceSanityReport): void {
 }
 
 function cacheKey(ticker: string, range: StockRange): string {
-  return `v${STOCK_CACHE_SCHEMA_VERSION}:s${SANITIZER_VERSION}:${ticker}:${range}`;
+  return `v${PRICE_PAYLOAD_VERSION}:s${SANITIZER_VERSION}:${ticker}:${range}`;
 }
 
 function isStockCacheEntry(value: unknown): value is StockCacheEntry {

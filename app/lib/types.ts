@@ -7,6 +7,8 @@ export interface PricePoint {
   low: number;
   close: number;
   volume: number;
+  /** 取得元で欠け、チャート表示用に終値を代入した価格欄。 */
+  missingQuoteFields?: ("open" | "high" | "low")[];
 }
 
 export interface StockData {

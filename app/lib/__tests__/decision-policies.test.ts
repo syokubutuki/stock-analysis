@@ -4,6 +4,7 @@ import { buildDecisionSnapshot, type DecisionContext } from "../decision-context
 import { buildDecisionPaths, type DecisionPath } from "../decision-paths";
 import { buildDecisionPolicies, DEFAULT_POLICY_SETTINGS, policyContentId, policyReentrySignal, policyTerminalTradable, policyTradable, simulateDecisionPolicy, validatePolicySettings, type PolicyId, type PolicySettings } from "../decision-policies";
 import type { PricePoint, StockData } from "../types";
+import { chartQuotePrice } from "../chart-quote";
 import { assertGolden } from "./helpers/golden";
 
 const now = new Date("2030-01-01T00:00:00Z");
@@ -23,6 +24,35 @@ function setup(data = source(), changes: Partial<DecisionContext> = {}) {
   const snapshot = buildDecisionSnapshot(data, context, now); if (!snapshot.ok) assert.fail(snapshot.error);
   return { context, snapshot };
 }
+
+test("取得元で欠けた寄りを同日終値で執行せず、次の実始値へ順延する", () => {
+  const quote = { close: [100, 105, 84], open: [100, null, 80], high: [101, 110, 87], low: [99, 95, 79], volume: [100, 100, 100] };
+  const p = path(quote.close);
+  p.prices = p.prices.map((row, index) => chartQuotePrice(row.time, quote, index)!);
+  const missing = p.prices[1];
+  assert.equal(missing.open, 105);
+  assert.deepEqual(missing.missingQuoteFields, ["open"]);
+  const cash = simulateDecisionPolicy(p, settings, "cash");
+  assert.deepEqual(cash.orders[0].deferredSteps, [1]);
+  assert.equal(cash.points[1].openingEquityBeforeActions, null);
+  assert.equal(cash.orders[0].executedStep, 2);
+  assert.equal(cash.finalCapital, 80);
+  assert.equal(policyTerminalTradable(missing), true);
+
+  for (const field of ["high", "low"] as const) {
+    const row = chartQuotePrice(missing.time, { ...quote, [field]: undefined }, 0)!;
+    assert.deepEqual(row.missingQuoteFields, [field]);
+    assert.equal(policyTradable(row), false);
+    assert.equal(policyTerminalTradable(row), false);
+  }
+  const genuine = chartQuotePrice(missing.time, { ...quote, open: quote.close }, 1)!;
+  assert.equal(genuine.open, genuine.close);
+  assert.equal(policyTradable(genuine), true);
+  assert.equal(genuine.missingQuoteFields, undefined);
+  const adjusted = chartQuotePrice(missing.time, quote, 1, [50, 52.5, 42])!;
+  assert.equal(adjusted.open, 52.5);
+  assert.deepEqual(adjusted.missingQuoteFields, ["open"]);
+});
 
 test("S04 平坦・費用0は全方針で資本一致、過去購入費用なし", () => {
   const p = path([100, 100, 100, 100]);
@@ -138,7 +168,7 @@ test("S04 S03同一群・H10/k4/R6、採用/完了/共通計算可能と全方�
   assert.deepEqual(result.cases.map((c) => c.id), selected.paths.filter((p) => p.complete).map((p) => p.candidate.id));
   assert.equal(result.counts.adopted, selected.counts.adopted); assert.equal(result.counts.censored, selected.counts.censored);
   result.summaries.forEach((s) => { assert.equal(s.n, result.counts.executable); near(s.meanPct!, 0); near(s.meanDifferencePct!, 0); });
-  assert.equal(result.basis.currency, "JPY"); assert.equal(result.modelVersion, "policies-v1");
+  assert.equal(result.basis.currency, "JPY"); assert.equal(result.modelVersion, "policies-v1.1");
   assert.match(result.settingsId, /lossThreshold=-0.05/); assert.match(result.settingsId, /condition=joint/); assert.match(result.settingsId, /upperPct%3D7/);
 });
 

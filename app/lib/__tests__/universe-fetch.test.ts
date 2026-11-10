@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fetchUniverse } from "../universe-fetch";
 import { getCached, getManyCached, type CachedPrices } from "../price-cache";
+import { PRICE_PAYLOAD_VERSION } from "../chart-quote";
 import { SANITIZER_VERSION } from "../price-sanity";
 
 // Minimal asynchronous IndexedDB surface used by price-cache. No live service or extra dependency.
@@ -46,7 +47,10 @@ test("ユニバース取得: L1/L2/network品質保持、TTL境界・失効・�
     clock++;
     assert.equal((await fetchUniverse(["TTL-A"], { ttlMs: 100 }))["TTL-A"].cacheSource, "network"); assert.equal(requests, 2);
     const entry = { ticker: "TTL-B", name: "L2", prices, dataQuality, fetchedAt: clock, sanitizerVersion: SANITIZER_VERSION };
-    records.set("TTL-B", entry);
+    records.set("OLD-SCHEMA", { ...entry, ticker: "OLD-SCHEMA" });
+    assert.equal(await getCached("OLD-SCHEMA", 100), null);
+    assert.deepEqual(await getManyCached(["OLD-SCHEMA"], 100), {});
+    records.set("TTL-B", { ...entry, pricePayloadVersion: PRICE_PAYLOAD_VERSION });
     assert.equal((await fetchUniverse(["TTL-B"], { ttlMs: 100 }))["TTL-B"].cacheSource, "indexeddb");
     assert.deepEqual((await fetchUniverse(["TTL-B"]))["TTL-B"].dataQuality, dataQuality);
     assert.equal(requests, 2);
@@ -55,8 +59,8 @@ test("ユニバース取得: L1/L2/network品質保持、TTL境界・失効・�
     clock -= 1;
     assert.equal((await fetchUniverse(["TTL-B"], { ttlMs: 100 }))["TTL-B"].cacheSource, "network");
     for (const ttlMs of [NaN, Infinity, -1]) assert.equal((await fetchUniverse(["TTL-B"], { ttlMs }))["TTL-B"].cacheSource, "network");
-    records.set("INVALID", { ...entry, ticker: "INVALID", fetchedAt: NaN });
-    records.set("FUTURE", { ...entry, ticker: "FUTURE", fetchedAt: clock + 1 });
+    records.set("INVALID", { ...entry, pricePayloadVersion: PRICE_PAYLOAD_VERSION, ticker: "INVALID", fetchedAt: NaN });
+    records.set("FUTURE", { ...entry, pricePayloadVersion: PRICE_PAYLOAD_VERSION, ticker: "FUTURE", fetchedAt: clock + 1 });
     assert.equal(await getCached("INVALID", 100), null); assert.equal(await getCached("FUTURE", 100), null);
     assert.deepEqual(await getManyCached(["INVALID", "FUTURE"], 100), {});
     let progress = "";
