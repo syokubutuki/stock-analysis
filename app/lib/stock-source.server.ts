@@ -1,5 +1,6 @@
 import "server-only";
 
+import { chartQuotePrice } from "./chart-quote";
 import type { PricePoint, StockData } from "./types";
 import { isFundCode, yahooSymbolFromTicker } from "./instrument-resolver";
 import {
@@ -360,20 +361,9 @@ async function fetchChartData(ticker: string, range: StockRange): Promise<StockD
   if (!quote || timestamps.length === 0) throw new StockSourceError(`No price data for ${ticker}`, 404);
   const prices = timestamps
     .map((timestamp: number, index: number): PricePoint | null => {
-      const rawClose = quote.close[index];
-      const close = adjClose ? adjClose[index] : rawClose;
-      if (close == null || rawClose == null) return null;
-      const adjustment = adjClose && rawClose !== 0 ? close / rawClose : 1;
       const date = new Date(timestamp * 1000);
       const time = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-      return {
-        time,
-        open: (quote.open[index] ?? rawClose) * adjustment,
-        high: (quote.high[index] ?? rawClose) * adjustment,
-        low: (quote.low[index] ?? rawClose) * adjustment,
-        close,
-        volume: quote.volume[index] || 0,
-      };
+      return chartQuotePrice(time, quote, index, adjClose);
     })
     .filter((price): price is PricePoint => price !== null);
   return { ticker, name: meta.shortName || meta.symbol || ticker, currency: meta.currency || "JPY", prices };

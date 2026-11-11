@@ -141,7 +141,7 @@ export function observeDecisionPath(snapshot: Snapshot, candidate: PathCandidate
   const decline = pathPct.findIndex((value, i) => i > 0 && value < 0);
   const recover = decline < 0 ? -1 : pathPct.findIndex((value, i) => i > decline && value >= 0);
   const passage = pathPct.findIndex((value, i) => i > 0 && (compareDecisionPercent(value, lowerPct) <= 0 || compareDecisionPercent(value, upperPct) >= 0));
-  const validOHLC = prices.every((p) => [p.open, p.high, p.low].every((v) => Number.isFinite(v) && v > 0) && p.low <= Math.min(p.open, p.close) && p.high >= Math.max(p.open, p.close));
+  const validOHLC = prices.every((p) => !p.missingQuoteFields?.length && [p.open, p.high, p.low].every((v) => Number.isFinite(v) && v > 0) && p.low <= Math.min(p.open, p.close) && p.high >= Math.max(p.open, p.close));
   const synthetic = snapshot.basis.capabilities.openExecution === "unavailable" || prices.every((p) => p.open === p.close && p.high === p.close && p.low === p.close && !(p.volume > 0));
   return {
     candidate, priceBasis: { kind: "decision-close", close: base, currency: snapshot.basis.currency, returnUnit: "percent" },

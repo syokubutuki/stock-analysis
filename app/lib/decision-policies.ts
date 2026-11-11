@@ -3,7 +3,7 @@ import { serializeDecisionContext, type DecisionContext, type DecisionSnapshot }
 import { buildDecisionPaths, PATHS_VERSION, type DecisionPath, type DecisionPathsResult, type PathCondition } from "./decision-paths";
 import type { PricePoint } from "./types";
 
-export const POLICIES_VERSION = "policies-v1";
+export const POLICIES_VERSION = "policies-v1.1";
 /** Comparison tolerance in percentage points; balances are never topped up. */
 export const POLICY_COMPARISON_EPSILON_PCT = RETURN_COMPARISON_EPSILON_PCT;
 export const POLICY_LABELS = { hold: "保有継続", half: "半分に縮小", cash: "全額現金待機", reenter: "条件で再参入" } as const;
@@ -86,10 +86,12 @@ export function validatePolicySettings(settings: PolicySettings): string[] {
 }
 /** Shape/positive volume is only a model eligibility check, never proof of a real fill. */
 export function policyTradable(row: PricePoint): boolean {
+  if (row.missingQuoteFields?.length) return false;
   return [row.open, row.high, row.low, row.close, row.volume].every(Number.isFinite) && row.open > 0 && row.close > 0 && row.low > 0 && row.high >= Math.max(row.open, row.close) && row.low <= Math.min(row.open, row.close) && row.high >= row.low && row.volume > 0;
 }
 /** A scheduled close liquidation does not require an available opening price. */
 export function policyTerminalTradable(row: PricePoint): boolean {
+  if (row.missingQuoteFields?.some((field) => field !== "open")) return false;
   return [row.high, row.low, row.close, row.volume].every(Number.isFinite) && row.close > 0 && row.low > 0 && row.high >= row.close && row.low <= row.close && row.volume > 0;
 }
 function commonExclusion(path: DecisionPath): string | null {

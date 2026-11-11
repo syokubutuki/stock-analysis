@@ -418,7 +418,7 @@ function repairScaleGlitches(prices: PricePoint[]): {
     const k = factors[i];
     if (k === 1) return p;
     return {
-      time: p.time,
+      ...p,
       open: p.open / k,
       high: p.high / k,
       low: p.low / k,

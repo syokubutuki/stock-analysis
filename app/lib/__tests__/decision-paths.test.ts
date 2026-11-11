@@ -124,6 +124,8 @@ test("S03 閾値単位・識別子・OHLC能力をS04へ保持、入力を変え
   for (const upper of [0, -1, NaN, Infinity, 1001]) assert.throws(() => buildDecisionPaths(snapshot(), context, upper));
   const flat = structuredClone(source); flat.prices = flat.prices.map((p) => ({ ...p, open: p.close, high: p.close, low: p.close, volume: 0 }));
   assert.equal(buildDecisionPaths(snapshot(flat), context).groups[0].paths[0].ohlc.openExecution, "unavailable");
+  const substituted = structuredClone(source); substituted.prices[22].missingQuoteFields = ["open"];
+  assert.equal(buildDecisionPaths(snapshot(substituted), context).groups[0].paths[0].ohlc.allObservedRowsValid, false);
   const invalid = structuredClone(source); invalid.prices[22].open = NaN;
   assert.equal(buildDecisionPaths(snapshot(invalid), context).groups[0].paths[0].ohlc.allObservedRowsValid, false);
 });
