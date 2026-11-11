@@ -1,6 +1,6 @@
 # 判断支援計画・監督進行記録
 
-最終更新: 2026-11-11 (Asia/Tokyo)。管理者: 親監督のみ。
+最終更新: 2026-11-12 (Asia/Tokyo)。管理者: 親監督のみ。
 
 ## 目的・実行条件
 
@@ -23,12 +23,12 @@
 | S03 | 統合済み | gpt-6.1-sol xhigh / /root/s03 | C:/Users/hikar/.codex/worktrees/dv-s03-paths/stock-analysis / codex/dv-s03-paths | 92e91de→5463b71 | f3248f4c1c2351a0183d7d80201ce9fbba876f89 | 359tests/lint/build・実配信desktop/narrow・親16検算成功、R01正式独立レビュー・損失境界修正済み |
 | S04 | 統合済み | gpt-6.1-sol xhigh / /root/s04 | C:/Users/hikar/.codex/worktrees/dv-s04-policies/stock-analysis / codex/dv-s04-policies | f3248f4 | 88844457aae29515edd5eb0e187e8e8d860630c4 | 377tests/lint/build・実画面、900台帳と監督28検算。c11cb53へ取込済み。R01正式独立レビュー・損失境界修正済み |
 | R01 | 統合済み | Astra xhigh / /root/r01_review | dv-review-s08（detached）、親codex/decision-value | 88844457→c11cb53 | aa2efd902960017721207d0e6f03cf656d553a8b | 独立3指摘を修正、両幅16組の最終追試合格。382tests/lint/build、S05/S10へ引き渡し |
-| S05 | レビュー待ち | Sol xhigh / /root/s05、独立Astra xhigh / /root/s05_review | dv-s05-records / codex/dv-s05-records | b0075c7 | bb80e4db261ba5e0dedd90ce6a3254456786f92d | 404テスト・DB/HTTP・両幅実動済み。価格欠測修正d650488との合流98d06a0を独立点検中 |
+| S05 | 修正中 | Sol xhigh / /root/s05、独立Astra xhigh / /root/s05_review | dv-s05-records / codex/dv-s05-records | b0075c7 | 初稿bb80e4db261ba5e0dedd90ce6a3254456786f92d | 価格欠測修正との合流98d06a0で406テスト・lint・build成功。遅延応答による追記欠落などを独立確認し差し戻し |
 | S06 | 未着手 | sol xhigh | 未割当 | S05受入れ後 | — | S05依存 |
 | S07 | 受け入れ済み | 初稿Sol xhigh / /root/s07_resume、境界修正Astra xhigh / /root/s07_boundary_fix、独立Astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | 792ad3d70db3299e80a388846c9e1afad775019d（初候補c5e3957、ID補正b4241eb、精度v1.1=9876fa7） | v1.2の366tests/lint/build・実動済み。独立135条件・Decimal 13,176項目・両画面幅21項目で受入れ。R02で統合 |
 | S08 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s08_fix、独立gpt-6-astra xhigh / /root/s08_review | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d→da29b88 | 7af6ed1c98fa12d3369983b2bfb3f65c20dc3871（初候補416ae20、P2修正f76eace） | 初回P2・追加P3解消。361tests/lint/build、最終独立540条件・1440/390実動成功。S09/R02へ |
 | S09 | 受け入れ済み | Sol xhigh / /root/s09、独立Astra xhigh / /root/s09_review | dv-s09-fundamentals / codex/dv-s09-fundamentals | 7af6ed1 | 927e57fce3784d31cdce770f3383d5b5e4a8acd1（修正本体81a3dac） | 388テスト・最終両幅9項目。独立検証で8反例・4対照・追加7種と実216評価を照合し合格。R02で統合 |
-| S10 | レビュー待ち | Sol xhigh / /root/s10、独立Astra xhigh / /root/s10_review | dv-s10-universe / codex/dv-s10-universe | b0075c7 | 94a2e638b1d7e34d05f27d3cad5d90ea466c15a6（本体3bcb9e8） | 395テスト・両幅29項目。390px完成後の幅と構成競合を修正。実構成の契約なし。追加の独立反例を点検中 |
+| S10 | 修正中 | Sol xhigh / /root/s10、独立Astra xhigh / /root/s10_review | dv-s10-universe / codex/dv-s10-universe | b0075c7 | 初稿94a2e638b1d7e34d05f27d3cad5d90ea466c15a6（本体3bcb9e8） | 395テスト・両幅29項目。追加レビューでコード再利用・時点別終端・確定分母等を差し戻し。実構成契約なし |
 | R02 | 未着手 | astra xhigh | 独立レビュー専用 | 最終統合候補 | — | S06→S07→S09(S08含む)→S10統合、最終候補レビュー・必須検証 |
 
 ## 検証・資源
@@ -244,3 +244,6 @@ S09修正本体 81a3dac3123d4f83d31b9426b306b38d0b6111fc、全388テスト・lin
 11/11夕方、既存担当とGitを照合して3名を再開。S05の監督検算（元repo tmp-review/s05-window-revisit.mjs）では7203.Tの2,440行、10/22の判断から7観測を点検。最古1行の脱落後も同じ結果、基準日の出来高を1だけ変えると材料不足、点検窓のない旧記録は歴史範囲が変われば材料不足。S06の独立数値対照は tmp-review/s06-supervisor-oracle.py と既知期待値JSON。条件付き確率と無条件基準、分位帯の被覆・幅、仮想4方針を分離して照合する。S05独立受入れが着手条件。R02の判断記録と財務の接続用に、元repo tmp-review/ThesisFundamentalEvidence.tsx へ任意引用の試稿あり。最終統合先で配線・時点・API形状・owner切替の動作確認が必要。
 
 S09最終927e57fce3784d31cdce770f3383d5b5e4a8acd1は81a3dacから結果文書のみ。最終実動9項目は1440/390とも完了、ページ例外0・原本の送信0。3219返却。S10に3220を割当済み。S10の固定回帰395件、監督が在籍の真偽が割れるケースと独立イベントで同社在籍のみ確定できるケースをそれぞれ正順・逆順で確認。19:32 JST、利用枠の回復を確認してS05/S10の元担当とS09の別コンテキストAstra xhigh最終独立担当を再起動。S09の正式な再受入れはその判定を待つ。
+### 2026-11-12 再開
+
+統合先e054389、S05は98d06a0、S10は94a2e63。S09正式受入れ済み。S05ではACK済み追記が遅延GETで1件から0件へ戻り、オフライン再訪でも消える反例、S03で未表示の群を実表示由来とする反例、明らかに矛盾する設定ID・版・資本・通貨・分位を受付ける反例を独立担当が確認。ACKは単調に統合し、凍結した無条件/選択群の全step別分母・経験分位・由来を保持する。S10ではコード再利用で4社中自己2社になる反例、10月公表の別対価を加えると8月時点の既知対価が消える反例、同一コードの2社を除外1社と数える反例、旧アダプターの会社ID競合、BOM付きUTF-8原本の3バイト欠落を再現した。担当別の修正後、同じ独立担当が再確認する。証跡はdv-review-s01/tmp-review（実際はstock-analysis配下）のs05-independent-storage.json、S10専用treeのtmp-review/s10-independent-results.json。
