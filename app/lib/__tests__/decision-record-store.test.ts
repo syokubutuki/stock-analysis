@@ -4,6 +4,7 @@ import { createDecisionHandlers } from "../decision-record-api";
 import { DecisionConflictError, DecisionNotFoundError, type DecisionRecordRepository } from "../decision-record-db";
 import { createDecisionRecordStore, DecisionOwnerChangedError } from "../decision-record-store";
 import { canonicalDecisionJson, decisionOwnerScope, decisionReceipt, type DecisionRecord, type DecisionRecordInput, type DecisionAmendmentInput } from "../decision-records";
+import { decisionPolicySettingsId } from "../decision-policies";
 import { recordFixture, freezeTime } from "./helpers/decision-record";
 const A = "00000000-0000-4000-8000-000000000001", B = "00000000-0000-4000-8000-000000000002";
 class Storage { values = new Map<string, string>(); quota = Infinity; getItem(k: string) { return this.values.get(k) ?? null; } setItem(k: string, v: string) { if (k.startsWith("decision-records:bucket") && v.length > this.quota) throw new Error("quota"); this.values.set(k, v); } }
@@ -89,4 +90,54 @@ test("compact凍結20件は5MB以下・queueは本文を重複保存しない", 
 test("不正cookieと重複読取IDをエラー応答にし、保存しない", async () => {
   const s = setup(); const badCookie = await s.handlers.GET(new Request("http://localhost:3215/api/ledger/decisions", { headers: { cookie: "ledger_owner=%ZZ" } })); assert.equal(badCookie.status, 400);
   const duplicate = await s.handlers.GET(new Request(`http://localhost:3215/api/ledger/decisions?id=${crypto.randomUUID()}&id=${crypto.randomUUID()}`, { headers: { cookie: `ledger_owner=${A}` } })); assert.equal(duplicate.status, 400); assert.equal(s.rows.size, 0);
+});
+
+test("古い一覧GETがACK済み追記と受付を端末正本・表示から落とさない", async () => {
+  const s = setup(); await s.store.load(); const { input } = recordFixture(); await s.store.create(input);
+  const entered = deferred<void>(), release = deferred<void>(); let held = false;
+  const reader = createDecisionRecordStore({ storage: s.storage, fetch: async (url, init) => {
+    const response = await s.transport(url, init);
+    if (String(url) === "/api/ledger/decisions" && init?.method === "GET" && !held) { held = true; entered.resolve(); await release.promise; }
+    return response;
+  } });
+  const loading = reader.load(); await entered.promise;
+  const a = amendment(input); const acknowledged = await s.store.append(a); assert.equal(acknowledged.pending, 0); assert.equal(acknowledged.records[0].amendments.length, 1);
+  release.resolve(); const late = await loading;
+  assert.equal(late.records[0].amendments.length, 1); assert.deepEqual(late.records[0].amendments[0], acknowledged.records[0].amendments[0]); assert.equal(late.pending, 0);
+  const cached = JSON.parse(s.storage.getItem(`decision-records:bucket:v1:${A}`)!); assert.equal(cached.records[0].amendments.length, 1);
+  s.offline(true); assert.equal((await reader.load()).records[0].amendments.length, 1); s.offline(false); assert.equal((await reader.load()).records[0].amendments.length, 1);
+  await s.store.restoreOwner(B); assert.equal((await s.store.load()).records.length, 0);
+});
+test("欠落・nullの古い受付は既存の記録/追記ACKを格下げしない", async () => {
+  const s = setup(); await s.store.load(); const { input } = recordFixture(); await s.store.create(input); const acknowledged = await s.store.append(amendment(input));
+  const reader = createDecisionRecordStore({ storage: s.storage, fetch: async (url, init) => {
+    const response = await s.transport(url, init); if (String(url) !== "/api/ledger/decisions" || init?.method !== "GET") return response;
+    const data = await response.json(); for (const r of data.records) { r.receipt = null; for (const a of r.amendments) a.serverAppendedAt = null; } return Response.json(data);
+  } });
+  const late = await reader.load(); assert.deepEqual(late.records[0].receipt, acknowledged.records[0].receipt); assert.deepEqual(late.records[0].amendments, acknowledged.records[0].amendments); assert.equal(late.pending, 0);
+});
+
+test("policy識別子・資本/通貨・再参入符号・分位の矛盾をAPIで拒否", async () => {
+  const s = setup(), { input } = recordFixture();
+  const changes: { label: string; mutate: (v: DecisionRecordInput) => void }[] = [
+    { label: "版とIDの不一致", mutate: v => { v.frozen.policies!.modelVersion = "policies-v1"; } },
+    { label: "資本と設定の不一致", mutate: v => { v.frozen.policies!.basis.capital++; } },
+    { label: "基準通貨の不一致", mutate: v => { v.frozen.policies!.basis.currency = "USD"; } },
+    { label: "数量の不一致", mutate: v => { v.frozen.policies!.basis.initialShares!++; } },
+    { label: "正しいIDでもrise負値は拒否", mutate: v => { const p = v.frozen.policies!; p.settings.reentryThresholdPct = -72; p.settingsId = decisionPolicySettingsId(p.context, v.frozen.paths!.settingsId, p.condition, p.settings, p.modelVersion); } },
+    { label: "fall正値は拒否", mutate: v => { const p = v.frozen.policies!; p.settings.reentryRule = "fall"; p.settings.reentryThresholdPct = 72; p.settingsId = decisionPolicySettingsId(p.context, v.frozen.paths!.settingsId, p.condition, p.settings, p.modelVersion); } },
+    { label: "比率範囲外", mutate: v => { v.frozen.policies!.settings.reentryFraction = 2; } },
+    { label: "方針の分位逆転", mutate: v => { v.frozen.policies!.summaries[0].q10Pct = v.frozen.policies!.summaries[0].medianPct! + 10; } },
+    { label: "経路の分位逆転", mutate: v => { v.frozen.paths!.groups[0].terminal.q10 = v.frozen.paths!.groups[0].terminal.q90! + 10; } },
+    { label: "stepの分位逆転", mutate: v => { v.frozen.paths!.groups[0].bands[0].q10 = 1; } },
+    { label: "逆転区間", mutate: v => { v.frozen.paths!.groups[0].interval.meanPct = [5, -5]; } },
+    { label: "設定とIDの不一致", mutate: v => { v.frozen.policies!.settings.costBps++; } },
+  ];
+  for (const change of changes) { const value = structuredClone(input); change.mutate(value); const response = await s.handlers.POST(new Request("http://localhost:3215/api/ledger/decisions", { method: "POST", headers: { cookie: `ledger_owner=${A}`, "x-decision-owner-scope": await decisionOwnerScope(A) }, body: JSON.stringify({ action: "create", input: value, submission: "direct" }) })); assert.equal(response.status, 400, change.label); }
+  assert.equal(s.rows.size, 0);
+});
+test("同期応答で同じ追記IDの本文/受付が変わればACK済み正本を維持し競合表示", async () => {
+  const s = setup(); await s.store.load(); const { input } = recordFixture(); await s.store.create(input); const acknowledged = await s.store.append(amendment(input));
+  const reader = createDecisionRecordStore({ storage: s.storage, fetch: async (url, init) => { const response = await s.transport(url, init); if (String(url) !== "/api/ledger/decisions" || init?.method !== "GET") return response; const data = await response.json(); data.records[0].amendments[0].note = "上書きしない"; return Response.json(data); } });
+  const state = await reader.load(); assert.match(state.reason!, /一致しません/); assert.deepEqual(state.records[0], acknowledged.records[0]);
 });

@@ -202,6 +202,11 @@ function group(snapshot: Snapshot, candidates: PathCandidate[], total: number, f
     terminal: summarize(complete.map((p) => p.finalPct!), lower), adverseComplete: summarize(complete.map((p) => p.adversePct), lower), adversePartial: summarize(censored.map((p) => p.adversePct), lower), interval: pathBlockInterval(paths, lower), recoveryCounts, passageCounts, years: [...years.values()] };
 }
 
+/** Reused for frozen-record validation; this does not recalculate any predictions. */
+export function decisionPathsSettingsId(context: DecisionContext, upperThresholdPct: number): string {
+  return `${PATHS_VERSION}?${serializeDecisionContext(context)}&population=${POPULATION_VERSION}&upperPct=${upperThresholdPct}&returnScalePct=5&volScaleAnnualPct=10&overlap=planned-closed-ascending&block=circular3&repetitions=${PATH_BOOTSTRAP.repetitions}&seed=${PATH_BOOTSTRAP.seed}&minComplete=30&minBlocks=10`;
+}
+
 /** Source/coverage are retrieval diagnostics only; features and observations use basis exclusively. */
 export function buildDecisionPaths(snapshot: Snapshot, context: DecisionContext, upperThresholdPct = 5): DecisionPathsResult {
   if (context.lossThreshold === undefined || !Number.isFinite(context.lossThreshold) || context.lossThreshold < -1 || context.lossThreshold >= 0) throw new Error("下側閾値はDecisionContext.lossThresholdの比率[-1,0)で明示してください。");
@@ -211,7 +216,7 @@ export function buildDecisionPaths(snapshot: Snapshot, context: DecisionContext,
   const result: DecisionPathsResult = {
     status: "ready", reason: null, mode: elapsed === null ? "unknown" : elapsed === 0 ? "start" : "elapsed",
     horizon: context.horizon, elapsed, remaining, current: null, lowerThresholdPct, upperThresholdPct,
-    settingsId: `${PATHS_VERSION}?${serializeDecisionContext(context)}&population=${POPULATION_VERSION}&upperPct=${upperThresholdPct}&returnScalePct=5&volScaleAnnualPct=10&overlap=planned-closed-ascending&block=circular3&repetitions=${PATH_BOOTSTRAP.repetitions}&seed=${PATH_BOOTSTRAP.seed}&minComplete=30&minBlocks=10`,
+    settingsId: decisionPathsSettingsId(context, upperThresholdPct),
     candidates: [], exclusions: [], groups: [],
   };
   if (elapsed === null || remaining === null) return { ...result, status: "unknown-origin", reason: "起点が取得できた履歴より前のため、経過・残り期間を確定できません。" };

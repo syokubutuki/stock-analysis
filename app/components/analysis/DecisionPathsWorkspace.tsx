@@ -56,7 +56,7 @@ export default function DecisionPathsWorkspace() {
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
   const result = useMemo(() => snapshot?.ok && context ? buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct) : null, [snapshot, context, state.upperPct]);
-  useEffect(() => { if (context && snapshot?.ok && result) capturePaths(context, snapshot, result); }, [context, snapshot, result]);
+  useEffect(() => { if (context && snapshot?.ok && result) capturePaths(context, snapshot, result, state.condition); }, [context, snapshot, result, state.condition]);
   const baseline = result?.groups[0], active = result?.groups.find((group) => group.id === state.condition);
   const selected = active?.paths.find((path) => path.candidate.id === selectedId) ?? active?.paths[0];
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));

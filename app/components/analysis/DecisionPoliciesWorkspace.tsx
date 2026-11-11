@@ -59,7 +59,7 @@ export default function DecisionPoliciesWorkspace() {
   const recordDecision = () => {
     if (!context || !snapshot?.ok || !result) return;
     const paths = buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct);
-    const frozen = freezeDecision(snapshot, context, state.values, displayedPaths(context, snapshot, paths), result, displayedPopulation());
+    const frozen = freezeDecision(snapshot, context, state.values, displayedPaths(context, snapshot, paths, state.condition), result, displayedPopulation());
     const draftId = crypto.randomUUID();
     if (!storeDecisionDraft({ draftId, frozen, compareUrl: window.location.pathname + window.location.search })) { window.alert("表示スナップショットを端末に保存できません。空き容量・ブラウザの保存設定を確認してください。"); return; }
     const params = new URLSearchParams(window.location.search); params.set("draftId", draftId);

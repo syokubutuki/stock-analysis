@@ -60,9 +60,22 @@ export function createDecisionRecordStore(options: { fetch: typeof fetch; storag
   function merge(value: Bucket, record: DecisionRecord) {
     const previous = value.records.find((r) => r.input.id === record.input.id);
     if (previous && canonicalDecisionJson(previous.input) !== canonicalDecisionJson(record.input)) throw new DecisionStoreConflictError("同じIDの凍結内容が端末とサーバーで異なります。自動上書きしません。");
-    const queued = previous?.amendments.filter((a) => value.amendments.some((q) => q.id === a.id && q.recordId === record.input.id)) ?? [];
-    value.records = [...value.records.filter((r) => r.input.id !== record.input.id), { ...record, amendments: [...record.amendments, ...queued.filter((a) => !record.amendments.some((b) => b.id === a.id))] }];
+    if (previous?.receipt && record.receipt && canonicalDecisionJson(previous.receipt) !== canonicalDecisionJson(record.receipt)) throw new DecisionStoreConflictError("同じ記録IDの受付内容が一致しません。保存済みの確認を上書きしません。");
+    const amendments = new Map((previous?.amendments ?? []).map((entry) => [entry.id, entry]));
+    for (const incoming of record.amendments) {
+      const existing = amendments.get(incoming.id);
+      if (existing) {
+        const body = (entry: typeof incoming) => ({ id: entry.id, recordId: entry.recordId, clientCreatedAt: entry.clientCreatedAt, note: entry.note, nextFact: entry.nextFact, inspection: entry.inspection });
+        if (canonicalDecisionJson(body(existing)) !== canonicalDecisionJson(body(incoming)) || existing.serverAppendedAt && incoming.serverAppendedAt && existing.serverAppendedAt !== incoming.serverAppendedAt) throw new DecisionStoreConflictError("同じ追記IDの本文または受付内容が一致しません。自動上書きしません。");
+      }
+      amendments.set(incoming.id, existing?.serverAppendedAt ? existing : incoming);
+    }
+    const merged: DecisionRecord = { input: record.input, receipt: previous?.receipt ?? record.receipt, amendments: [...amendments.values()].sort((a, b) => (a.serverAppendedAt ?? a.clientCreatedAt).localeCompare(b.serverAppendedAt ?? b.clientCreatedAt) || a.id.localeCompare(b.id)) };
+    value.records = [...value.records.filter((r) => r.input.id !== record.input.id), merged];
+    if (merged.receipt) value.creates = value.creates.filter((id) => id !== merged.input.id);
+    value.amendments = value.amendments.filter((key) => key.recordId !== merged.input.id || !amendments.get(key.id)?.serverAppendedAt);
   }
+
   async function save(scope: Scope, input: DecisionRecordInput, submission: "direct" | "recovery") {
     const response = await call(scope, { action: "create", input, submission });
     if (!response.record || response.record.input.id !== input.id || canonicalDecisionJson(response.record.input) !== canonicalDecisionJson(input)) throw new Error("保存確認の内容が一致しません。");

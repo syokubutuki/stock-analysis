@@ -1,6 +1,6 @@
 import { isDecisionDate, marketToday, parseDecisionContext, serializeDecisionContext, type DecisionContext, type DecisionSnapshot } from "./decision-context";
-import { PATHS_VERSION, type DecisionPathsResult, type PathGroup } from "./decision-paths";
-import { policyContentId, type DecisionPoliciesResult, type PolicyId } from "./decision-policies";
+import { PATHS_VERSION, decisionPathsSettingsId, type DecisionPathsResult, type PathGroup, type PathCondition } from "./decision-paths";
+import { policyContentId, decisionPolicySettingsId, validatePolicySettings, type DecisionPoliciesResult, type PolicyId } from "./decision-policies";
 import { POPULATION_VERSION, type PopulationResult } from "./decision-population";
 import { SANITIZER_VERSION } from "./price-sanity";
 import { compareDecisionPercent } from "./decision-threshold";
@@ -17,6 +17,10 @@ export interface DisplayedPopulation {
 }
 export type FrozenPathGroup = Omit<PathGroup, "paths" | "overlapExcluded"> & { adoptedId: string; overlapExcludedId: string };
 export type FrozenPaths = Omit<DecisionPathsResult, "groups" | "candidates"> & {
+  /** Missing on legacy records: do not infer which conditional panel was displayed. */
+  s03Display?: { selectedGroupId: PathCondition; displayedGroupIds: PathGroup["id"][]; matchingGroupIds: PathGroup["id"][]; observedAt: string } | null;
+  /** Missing on legacy endpoint-only snapshots; use decisionPathBandCoverage to report partial data. */
+  bandsCoverage?: "all-steps";
   version: typeof PATHS_VERSION; source: "displayed-S03" | "S04-path-calculation"; observedAt: string;
   target: { kind: "terminal-close-return"; basisDate: string; basisClose: number; currency: string; remaining: number | null; operator: "lte"; lowerThresholdPct: number; returnUnit: "percent"; probabilityUnit: "fraction"; quantileMethod: "linear-(n-1)"; bandQuantiles: [0.1, 0.9] };
   groups: FrozenPathGroup[]; candidateCount: number; inputId: string; equalityRule: string;
@@ -82,10 +86,14 @@ export function freezePopulationResult(result: PopulationResult): DisplayedPopul
   const { observations, exclusions, ...rest } = result;
   return { ...rest, observationsId: policyContentId(observations), exclusionsId: policyContentId(exclusions) };
 }
-export function freezePaths(result: DecisionPathsResult, snapshot: Snapshot, source: FrozenPaths["source"], observedAt = new Date().toISOString()): FrozenPaths {
+export function freezePaths(result: DecisionPathsResult, snapshot: Snapshot, source: FrozenPaths["source"], observedAt = new Date().toISOString(), selectedGroupId: PathCondition = "joint"): FrozenPaths {
   const { groups, candidates, ...rest } = result;
   return JSON.parse(JSON.stringify({ ...rest, version: PATHS_VERSION, source, observedAt, inputId: snapshotInputId(snapshot), equalityRule: EQUALITY_RULE,
-    target: { kind: "terminal-close-return", basisDate: snapshot.basis.lastCompleteDate, basisClose: snapshot.basis.lastClose, currency: snapshot.basis.currency, remaining: result.remaining, operator: "lte", lowerThresholdPct: result.lowerThresholdPct, returnUnit: "percent", probabilityUnit: "fraction", quantileMethod: "linear-(n-1)", bandQuantiles: [0.1, 0.9] }, candidateCount: candidates.length, groups: groups.map(({ paths, overlapExcluded, ...group }) => ({ ...group, bands: group.bands.filter((b) => b.step === 0 || b.step === result.remaining), adoptedId: policyContentId(paths.map((p) => p.candidate.id)), overlapExcludedId: policyContentId(overlapExcluded) })) }));
+    target: { kind: "terminal-close-return", basisDate: snapshot.basis.lastCompleteDate, basisClose: snapshot.basis.lastClose, currency: snapshot.basis.currency, remaining: result.remaining, operator: "lte", lowerThresholdPct: result.lowerThresholdPct, returnUnit: "percent", probabilityUnit: "fraction", quantileMethod: "linear-(n-1)", bandQuantiles: [0.1, 0.9] }, bandsCoverage: "all-steps", candidateCount: candidates.length, groups: groups.filter((g) => g.id === "unconditional" || g.id === selectedGroupId).map(({ paths, overlapExcluded, ...group }) => ({ ...group, bands: group.bands, adoptedId: policyContentId(paths.map((p) => p.candidate.id)), overlapExcludedId: policyContentId(overlapExcluded) })) }));
+}
+export function decisionPathBandCoverage(paths: FrozenPaths, group: FrozenPathGroup): { status: "complete" | "partial" | "unavailable"; storedSteps: number; expectedSteps: number | null } {
+  const expectedSteps = paths.remaining === null ? null : paths.remaining + 1;
+  return { status: expectedSteps === null || group.bands.length === 0 ? "unavailable" : group.bands.length === expectedSteps && group.bands.every((band, i) => band.step === i) ? "complete" : "partial", storedSteps: group.bands.length, expectedSteps };
 }
 export function freezeDecision(snapshot: Snapshot, context: DecisionContext, values: PopulationView, paths: FrozenPaths | null, policies: DecisionPoliciesResult | null, displayed: DisplayedPopulation | null, capturedAt = new Date().toISOString()): DecisionFrozen {
   const { eligiblePrices, historyPrices, ...basis } = snapshot.basis;
@@ -109,6 +117,11 @@ export function decisionReceipt(input: DecisionRecordInput, submission: "direct"
   if (input.frozen.basis.excludedInvalidClose) reasons.push("無効終値の除外があり、将来足との順序を立証できません。");
   if (!reasons.length) reasons.push("最初の将来足を未観測です。同一市場暦日の寄りが既知だった可能性と欠測を後で点検するまで前向き実績に数えません。");
   return { serverFrozenAt: now.toISOString(), submission, origin, timing: { status: reasons.length === 1 && origin === "server-online" && context.asOf === day && prediction && input.frozen.basis.remaining! > 0 && !input.frozen.basis.excludedInvalidClose ? "pending-first-future-observation" : "excluded", reasons, serverMarketDate: day, asOf: context.asOf, basisDate: input.frozen.basis.lastCompleteDate, firstFutureDate: null } };
+}
+/** Conservative display state, shared by records with and without a server receipt. */
+export function decisionRecordForwardStatus(record: DecisionRecord): "excluded" | "pending" {
+  const f = record.input.frozen;
+  return record.input.origin !== "online-attempt" || record.receipt?.timing.status === "excluded" || f.basis.remaining === null || f.basis.remaining <= 0 || !f.paths?.groups.some((g) => g.terminal.n > 0 && g.terminal.belowFraction !== null && g.terminal.q10 !== null && g.terminal.q90 !== null) ? "excluded" : "pending";
 }
 export function inspectDecisionRecord(record: DecisionRecord, stock: StockData, now = new Date()): DecisionInspection {
   const frozen = record.input.frozen, today = marketToday(frozen.context.market, now);
@@ -184,7 +197,10 @@ const pathGroup = shape({ id: one("unconditional", "return", "volatility", "join
   bands: list(shape({ step: count, n: count, q10: nullable(num), q50: nullable(num), q90: nullable(num) }), 2521), terminal: pathSummary, adverseComplete: pathSummary, adversePartial: pathSummary,
   interval: shape({ meanPct: nullable(pair(num)), lossFraction: nullable(pair(fraction)), reason: nullable(str), completeCount: count, nonOverlappingBlocks: count }),
   recoveryCounts: shape({ "not-declined": count, recovered: count, unrecovered: count, censored: count }), passageCounts: counts("upper", "lower", "not-reached", "censored"), years: list(shape({ year: str, adopted: count, complete: count, censored: count })) });
-const pathsCheck = shape({ version: one(PATHS_VERSION), source: one("displayed-S03", "S04-path-calculation"), observedAt: str, inputId: nonempty, equalityRule: one(EQUALITY_RULE), status: pathStatus, reason: nullable(str), mode: one("start", "elapsed", "unknown"), horizon: count, elapsed: nullable(count), remaining: nullable(count), current: nullable(shape({ returnPct: num, volatilityPct: num })), lowerThresholdPct: num, upperThresholdPct: positive, settingsId: nonempty, target: shape({ kind: one("terminal-close-return"), basisDate: date, basisClose: positive, currency: nonempty, remaining: nullable(count), operator: one("lte"), lowerThresholdPct: num, returnUnit: one("percent"), probabilityUnit: one("fraction"), quantileMethod: one("linear-(n-1)"), bandQuantiles: (v) => Array.isArray(v) && v.length === 2 && v[0] === 0.1 && v[1] === 0.9 }), candidateCount: count, exclusions: list(shape({ date, reason: str })), groups: list(pathGroup, 4) });
+const pathsCheck = shape({ version: one(PATHS_VERSION), source: one("displayed-S03", "S04-path-calculation"), observedAt: str, inputId: nonempty, equalityRule: one(EQUALITY_RULE), status: pathStatus, reason: nullable(str), mode: one("start", "elapsed", "unknown"), horizon: count, elapsed: nullable(count), remaining: nullable(count), current: nullable(shape({ returnPct: num, volatilityPct: num })), lowerThresholdPct: num, upperThresholdPct: positive, settingsId: nonempty, target: shape({ kind: one("terminal-close-return"), basisDate: date, basisClose: positive, currency: nonempty, remaining: nullable(count), operator: one("lte"), lowerThresholdPct: num, returnUnit: one("percent"), probabilityUnit: one("fraction"), quantileMethod: one("linear-(n-1)"), bandQuantiles: (v) => Array.isArray(v) && v.length === 2 && v[0] === 0.1 && v[1] === 0.9 }), candidateCount: count, exclusions: list(shape({ date, reason: str })), groups: list(pathGroup, 4) }, {
+  bandsCoverage: one("all-steps"),
+  s03Display: nullable(shape({ selectedGroupId: condition, displayedGroupIds: list(one("unconditional", "return", "volatility", "joint"), 2), matchingGroupIds: list(one("unconditional", "return", "volatility", "joint"), 2), observedAt: str })),
+});
 const policyId = one("hold", "half", "cash", "reenter");
 const policySettings = shape({ initialCapital: positive, costBps: num, reentryRule: one("rise", "fall", "previous"), reentryThresholdPct: num, signalDeadline: count, reentryFraction: fraction });
 const policySummary = shape({ id: policyId, n: count, meanPct: nullable(num), medianPct: nullable(num), q10Pct: nullable(num), lossFraction: nullable(fraction), lossPrecisionReason: nullable(str), meanDifferencePct: nullable(num), q10DifferencePct: nullable(num), meanAdversePct: nullable(num), worstAdversePct: nullable(num), meanFees: nullable(num), meanTurnover: nullable(num), meanTrades: nullable(num), recoveryCounts, meanRecoveryStep: nullable(num), meanWaitAfterDecline: nullable(num), unfilledOrders: count });
@@ -197,6 +213,32 @@ function timestamp(value: unknown, now: Date): boolean {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
   const ms = Date.parse(value);
   return Number.isFinite(ms) && new Date(ms).toISOString() === value && ms >= Date.UTC(2000, 0, 1) && ms <= now.getTime() + 300000;
+}
+function quantilesInOrder(values: (number | null)[]): boolean {
+  return values.every((value) => value !== null) && values.every((value, i) => i === 0 || compareDecisionPercent(values[i - 1]!, value!) <= 0);
+}
+function validPathSummary(summary: FrozenPathGroup["terminal"]): boolean {
+  const values = [summary.mean, summary.q10, summary.median, summary.q90, summary.belowFraction];
+  return summary.n === 0 ? values.every((value) => value === null) : values.every((value) => value !== null) && quantilesInOrder([summary.q10, summary.median, summary.q90]);
+}
+function validFrozenPathGroup(paths: FrozenPaths, group: FrozenPathGroup): boolean {
+  if (![group.terminal, group.adverseComplete, group.adversePartial].every(validPathSummary)) return false;
+  if (group.terminal.n !== group.counts.complete || group.adverseComplete.n !== group.counts.complete || group.adversePartial.n !== group.counts.censored || group.counts.complete + group.counts.censored !== group.counts.adopted || group.interval.completeCount !== group.counts.complete) return false;
+  if (group.counts.adopted > group.counts.matched || group.counts.matched > group.counts.featureEligible || group.counts.featureEligible > group.counts.candidates) return false;
+  if (Object.values(group.recoveryCounts).reduce((a, b) => a + b, 0) !== group.counts.adopted || Object.values(group.passageCounts).reduce((a, b) => a + b, 0) !== group.counts.adopted) return false;
+  for (let i = 0; i < group.bands.length; i++) {
+    const band = group.bands[i], prior = group.bands[i - 1];
+    if (paths.remaining === null || band.step > paths.remaining || band.n > group.counts.adopted || prior && (prior.step >= band.step || prior.n < band.n)) return false;
+    if (band.n === 0 ? [band.q10, band.q50, band.q90].some((value) => value !== null) : !quantilesInOrder([band.q10, band.q50, band.q90])) return false;
+    if (band.step === paths.remaining && (band.n !== group.terminal.n || band.q10 !== group.terminal.q10 || band.q50 !== group.terminal.median || band.q90 !== group.terminal.q90)) return false;
+  }
+  return paths.bandsCoverage !== "all-steps" || decisionPathBandCoverage(paths, group).status === "complete";
+}
+function validPolicySummary(summary: FrozenPolicies["summaries"][number]): boolean {
+  const values = [summary.meanPct, summary.medianPct, summary.q10Pct, summary.meanDifferencePct, summary.q10DifferencePct, summary.meanAdversePct, summary.worstAdversePct, summary.meanFees, summary.meanTurnover, summary.meanTrades];
+  if (Object.values(summary.recoveryCounts).reduce((a, b) => a + b, 0) !== summary.n) return false;
+  if (summary.n === 0) return [...values, summary.lossFraction, summary.meanRecoveryStep, summary.meanWaitAfterDecline].every((value) => value === null);
+  return values.every((value) => value !== null) && quantilesInOrder([summary.q10Pct, summary.medianPct]) && summary.meanFees! >= 0 && summary.meanTurnover! >= 0 && summary.meanTrades! >= 0 && summary.meanAdversePct! <= 0 && summary.worstAdversePct! <= summary.meanAdversePct! && (summary.lossFraction !== null || !!summary.lossPrecisionReason);
 }
 export function validateDecisionRecord(value: unknown, now = new Date()): value is DecisionRecordInput {
   try {
@@ -216,12 +258,30 @@ export function validateDecisionRecord(value: unknown, now = new Date()): value 
       const paths = f.paths;
       if (!stamp(paths.observedAt) || paths.inputId !== b.inputId || paths.horizon !== f.context.horizon || paths.elapsed !== b.elapsed || paths.remaining !== b.remaining || f.comparisonLoss.value === null || f.comparisonLoss.value * 100 !== paths.lowerThresholdPct) return false;
       if (paths.target.basisDate !== b.lastCompleteDate || paths.target.basisClose !== b.lastClose || paths.target.currency !== b.currency || paths.target.remaining !== b.remaining || paths.target.lowerThresholdPct !== paths.lowerThresholdPct) return false;
-      if (new Set(paths.groups.map((g) => g.id)).size !== paths.groups.length || paths.groups.some((g) => g.terminal.n !== g.counts.complete || g.counts.complete + g.counts.censored !== g.counts.adopted)) return false;
+      const comparison = { ...f.context, lossThreshold: f.comparisonLoss.value };
+      if (paths.settingsId !== decisionPathsSettingsId(comparison, paths.upperThresholdPct)) return false;
+      if (new Set(paths.groups.map((g) => g.id)).size !== paths.groups.length || !paths.groups.every((group) => validFrozenPathGroup(paths, group))) return false;
+      if (paths.s03Display) {
+        const display = paths.s03Display, expected = paths.groups.filter((g) => display.displayedGroupIds.includes(g.id)).map((g) => g.id);
+        if (!stamp(display.observedAt) || new Set(display.displayedGroupIds).size !== display.displayedGroupIds.length || display.displayedGroupIds.some((id) => id !== "unconditional" && id !== display.selectedGroupId) || canonicalDecisionJson(expected) !== canonicalDecisionJson(display.matchingGroupIds)) return false;
+        if (paths.source === "displayed-S03" && expected.length !== paths.groups.length) return false;
+      }
     }
     if (f.context.lossThreshold === undefined && ((f.paths || f.policies) ? f.comparisonLoss.source !== "comparison-default" || f.comparisonLoss.value !== -0.05 : f.comparisonLoss.source !== "unavailable" || f.comparisonLoss.value !== null)) return false;
     if (f.policies) {
       const p = f.policies, expected = { ...f.context, ...(f.comparisonLoss.value !== null ? { lossThreshold: f.comparisonLoss.value } : {}) };
       if (canonicalDecisionJson(p.context) !== canonicalDecisionJson(expected) || p.basis.date !== b.lastCompleteDate || p.basis.close !== b.lastClose || p.currency !== b.currency || p.horizon !== f.context.horizon || p.elapsed !== b.elapsed || p.remaining !== b.remaining || p.settings.initialCapital > 1e12 || p.settings.costBps < 0 || p.settings.costBps > 1000 || p.settings.reentryFraction <= 0 || p.settings.signalDeadline < 1 || p.settings.signalDeadline > 2520) return false;
+      if (validatePolicySettings(p.settings).length || p.basis.capital !== p.settings.initialCapital || p.basis.currency !== p.currency || p.lowerThresholdPct !== f.comparisonLoss.value! * 100 || p.effectiveSignalDeadline !== Math.min(p.settings.signalDeadline, Math.max(0, (p.remaining ?? 0) - 1))) return false;
+      const quantity = p.settings.initialCapital / b.lastClose;
+      if (p.basis.initialShares !== (Number.isFinite(quantity) && quantity > 0 ? quantity : null)) return false;
+      const pathsId = decisionPathsSettingsId(p.context, p.upperThresholdPct);
+      if (p.settingsId !== decisionPolicySettingsId(p.context, pathsId, p.condition, p.settings, p.modelVersion)) return false;
+      if (f.paths && (f.paths.settingsId !== pathsId || p.pathsStatus !== f.paths.status || p.upperThresholdPct !== f.paths.upperThresholdPct)) return false;
+      const selected = f.paths?.groups.find((group) => group.id === p.condition);
+      if (selected && (selected.counts.adopted !== p.counts.adopted || selected.counts.complete !== p.counts.complete || selected.counts.censored !== p.counts.censored)) return false;
+      if (f.paths?.s03Display && f.paths.source === "displayed-S03" && f.paths.s03Display.selectedGroupId !== p.condition) return false;
+      if (p.counts.complete + p.counts.censored !== p.counts.adopted || (p.status === "ready" || p.status === "no-executable-cases") && p.counts.executable + p.counts.commonExcluded !== p.counts.complete) return false;
+      if (!p.summaries.every(validPolicySummary)) return false;
       if (p.status === "ready" && (p.summaries.length !== 4 || new Set(p.summaries.map((s) => s.id)).size !== 4 || p.caseCount === 0)) return false;
       if (p.caseCount !== p.counts.executable || p.summaries.some((s) => s.n !== p.counts.executable)) return false;
     }

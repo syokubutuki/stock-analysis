@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalDecisionJson, decisionReceipt, freezeDecision, inspectDecisionRecord, validateDecisionRecord, validateDecisionAmendment, validateSavedDecisionRecord, type DecisionRecord } from "../decision-records";
+import { canonicalDecisionJson, decisionReceipt, decisionPathBandCoverage, decisionRecordForwardStatus, freezeDecision, inspectDecisionRecord, validateDecisionRecord, validateDecisionAmendment, validateSavedDecisionRecord, type DecisionRecord } from "../decision-records";
+import { decisionPolicySettingsId } from "../decision-policies";
 import { buildDecisionSnapshot } from "../decision-context";
 import { recordFixture, freezeTime } from "./helpers/decision-record";
 const clone = <T>(v: T): T => structuredClone(v);
@@ -65,7 +66,7 @@ test("実表示Aの数値は再取得Bで埋めず未確認にし、凍結Aは�
 });
 test("精度不足のnullと新旧policy版を保存し、未知版を拒否", () => {
   const { input } = recordFixture(6, -1e-15); assert.equal(validateDecisionRecord(input, freezeTime), true); assert.equal(input.frozen.policies!.summaries[0].lossFraction, null); assert.match(input.frozen.policies!.summaries[0].lossPrecisionReason!, /精度/);
-  const newer = structuredClone(input); newer.frozen.policies!.modelVersion = "policies-v1.1"; assert.equal(validateDecisionRecord(newer, freezeTime), true);
+  const newer = structuredClone(input); newer.frozen.policies!.modelVersion = "policies-v1"; newer.frozen.policies!.settingsId = decisionPolicySettingsId(newer.frozen.policies!.context, newer.frozen.paths!.settingsId, newer.frozen.policies!.condition, newer.frozen.policies!.settings, "policies-v1"); assert.equal(validateDecisionRecord(newer, freezeTime), true);
   (newer.frozen.policies as unknown as Record<string, unknown>).modelVersion = "unknown"; assert.equal(validateDecisionRecord(newer, freezeTime), false);
 });
 
@@ -86,4 +87,21 @@ test("未同期でも遡及/端末作成/予測不足を前向き採点対象に
   local.origin = "local-created"; assert.equal(inspectDecisionRecord(record, stock, freezeTime).forward.status, "excluded");
   local.origin = "online-attempt"; local.frozen.paths = null; assert.equal(inspectDecisionRecord(record, stock, freezeTime).forward.status, "excluded");
   assert.equal(input.frozen.paths!.target.kind, "terminal-close-return"); assert.equal(input.frozen.paths!.target.operator, "lte"); assert.deepEqual(input.frozen.paths!.target.bandQuantiles, [0.1, 0.9]);
+});
+
+test("R1/R6/R2520の全step n/分位を保存し、0件をnullのまま保持", () => {
+  for (const horizon of [1, 6, 2520]) {
+    const { input } = recordFixture(horizon); assert.equal(validateDecisionRecord(input, freezeTime), true); const paths = input.frozen.paths!;
+    for (const group of paths.groups) { assert.equal(group.bands.length, horizon + 1); assert.equal(decisionPathBandCoverage(paths, group).status, "complete"); for (const band of group.bands.filter((b) => b.n === 0)) assert.deepEqual([band.q10, band.q50, band.q90], [null, null, null]); }
+    assert.ok(JSON.stringify(input).length < 500000);
+  }
+});
+test("旧endpointだけの正本は読めるがpartialを明示し欠けたstepを補完しない", () => {
+  const { input } = recordFixture(); const paths = input.frozen.paths!; delete paths.bandsCoverage; for (const group of paths.groups) group.bands = group.bands.filter((b) => b.step === 0 || b.step === paths.remaining); const before = canonicalDecisionJson(input);
+  assert.equal(validateDecisionRecord(input, freezeTime), true); assert.deepEqual(decisionPathBandCoverage(paths, paths.groups[0]), { status: "partial", storedSteps: 2, expectedSteps: 7 }); assert.equal(canonicalDecisionJson(input), before);
+  paths.bandsCoverage = "all-steps"; assert.equal(validateDecisionRecord(input, freezeTime), false);
+});
+test("一覧の未同期遡及/端末作成も前向き対象外、元の任意価格/期限/条件は正本に残る", () => {
+  const { input } = recordFixture(); input.origin = "retrospective"; input.thesis.acquisitionPrice = 123.456; const record: DecisionRecord = { input, receipt: null, amendments: [] };
+  assert.equal(decisionRecordForwardStatus(record), "excluded"); assert.equal(JSON.parse(JSON.stringify(record)).input.thesis.acquisitionPrice, 123.456); assert.equal(input.conditions[0].metric, "deadline"); assert.deepEqual(input.conditions[1], { metric: "return-below", threshold: -10 });
 });
