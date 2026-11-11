@@ -81,6 +81,7 @@ export default function DecisionPathsWorkspace() {
       <label className="text-sm">下側の終値閾値（%・負の値）<input name="lowerPct" type="number" min="-100" max="0" step="any" className={inputClass} value={values.lowerPct} onChange={(e) => set("lowerPct", e.target.value)} required /></label>
       <label className="text-sm">上側の終値閾値（%・正の値）<input name="upperPct" type="number" min="0" max="1000" step="any" className={inputClass} value={values.upperPct} onChange={(e) => set("upperPct", e.target.value)} required /></label>
     </div><button type="submit" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white">条件を適用して経路を比較</button><p className="text-xs leading-6 text-slate-600">下側未指定なら、この画面の比較仮定として−5%を明示して適用します。URLのlossThresholdは比率（−0.05）、上側は%（初期+5）です。判断終値は評価基準で、その終値で売買できる保証ではありません。</p></form>
+    {values.composition === "imported" && <p className="rounded bg-amber-50 p-4 text-sm">取込構成の参照IDを保持しています。この画面は同じ銘柄の取得済み過去経路だけの比較です。横断構成の将来経路・廃止損益を混ぜません。構成ファイルがこの端末にあるかはS02で確認してください。</p>}
     {!!state.errors.length && <div role="alert" className="rounded bg-amber-50 p-4 text-sm">{state.errors.join(" ")}</div>}
     {ticker && !data && !error && <p role="status">対象銘柄の日足を取得しています…</p>}
     {error && <div role="alert" className="rounded bg-amber-50 p-4 text-sm">日足の取得に失敗しました：{error}<button className="ml-3 underline" onClick={() => setRetry((n) => n + 1)}>再取得する</button></div>}

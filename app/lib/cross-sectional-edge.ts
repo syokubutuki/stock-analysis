@@ -13,6 +13,7 @@
 // 廃止銘柄はデータ終了後に自動退場し、上場前は参加しない。全銘柄が現在まで生存している場合は
 // 生存者バイアスの警告を出す(ユーザーが廃止銘柄を含めれば正しく効く土台)。
 import { PricePoint } from "./types";
+import { membershipWindowOn, type MembershipWindows } from "./constituents";
 import { mean, std } from "./stats-significance";
 import { representativeSpread } from "./spread-estimator";
 import {
@@ -44,7 +45,7 @@ export interface XParams {
   grossLeverage: number; // 総エクスポージャ(ロング+ショートの絶対値合計)
   costModel?: "flat" | "rakuten"; // rakuten=楽天証券の実コスト(スプレッド+信用金利+貸株料+諸経費)
   marginKind?: MarginKind; // 信用区分(金利/貸株料の実レート)
-  membership?: Record<string, { from?: string; to?: string }>; // point-in-time 在籍窓の上書き
+  membership?: Record<string, MembershipWindows>; // point-in-time 在籍窓の上書き
 }
 
 export const DEFAULT_X_PARAMS: XParams = {
@@ -316,6 +317,7 @@ export function computeCrossSectional(
     const s = buildSeries(ticker, names[ticker] ?? ticker, prices);
     if (s) series.push(s);
   }
+  if (Object.entries(params.membership ?? {}).some(([ticker, windows]) => Array.isArray(windows) && !series.some((s) => s.ticker === ticker))) return empty("明示した当時構成に価格未取得・系列不足の銘柄があります。運用推定は不可です。");
   if (series.length < 4) return empty(`横断には有効銘柄が4本以上必要です(現在${series.length}本・各260営業日以上)。`);
 
   // 共通カレンダー(全銘柄の日付の和集合・昇順)
@@ -327,7 +329,9 @@ export function computeCrossSectional(
   // 在籍窓(#5): 既定は各銘柄のデータ期間。membership で上書き可。
   const memb = params.membership ?? {};
   const spans: TickerSpan[] = series.map((s) => {
-    const ov = memb[s.ticker] ?? {};
+    const windows = memb[s.ticker];
+    const all = Array.isArray(windows) ? windows : [windows ?? {}];
+    const ov = { from: all.some((v) => !v.from) ? undefined : all.map((v) => v.from!).sort()[0], to: all.some((v) => !v.to) ? undefined : all.map((v) => v.to!).sort().at(-1) };
     const from = ov.from && ov.from > s.dates[0] ? ov.from : s.dates[0];
     const to = ov.to && ov.to < s.dates[s.dates.length - 1] ? ov.to : s.dates[s.dates.length - 1];
     const extendsToEnd = s.dates[s.dates.length - 1] >= sampleEnd;
@@ -368,19 +372,30 @@ export function computeCrossSectional(
     const cands: { ticker: string; sig: number; fwd: number }[] = [];
     for (const s of series) {
       const sp = spanOf.get(s.ticker)!;
-      if (t < sp.from || t > sp.to) continue; // 在籍窓外(point-in-time)
+      const explicit = Array.isArray(memb[s.ticker]);
+      const memberWindow = membershipWindowOn(memb[s.ticker], t);
+      if (!memberWindow) continue; // 再加入のgapを埋めない
       const i = s.idxOf.get(t);
+      if (explicit && (i === undefined || t < sp.from || t > sp.to)) return empty("明示した当時構成の在籍中に同日価格欠測があります。運用推定は不可です。");
+      if (t < sp.from || t > sp.to) continue;
       if (i === undefined) continue; // その日その銘柄は非取引
+      const lookback = params.signal === "momentum" ? 252 : params.signal === "lowvol" ? 20 : params.signal === "reversal5" ? 5 : 1;
+      if (explicit && memberWindow.from && (i < lookback || s.dates[i - lookback] < memberWindow.from)) continue; // 加入前・再加入gapを助走へ連結しない
       const sv = signalValue(s, i, params.signal);
       if (sv === null || !isFinite(sv)) continue;
       // 次期リターン: t の次に存在する営業日〜tNext近傍。tNextが在籍窓を超えるなら退場。
       const iNext = s.idxOf.get(tNext);
+      // Explicit historical intervals do not inherit legacy one-day substitution or future-dependent rank selection.
+      if (Array.isArray(memb[s.ticker]) && (iNext === undefined || (memberWindow.to && tNext >= memberWindow.to))) {
+        return empty("明示した当時構成の保有期間に価格欠測または退場があります。終端損益が不明なため運用推定は不可です（S02の在籍・現在値の記述統計とは別）。");
+      }
       let fwd: number | null = null;
       if (iNext !== undefined && iNext > i && tNext <= sp.to) {
         fwd = s.close[iNext] / s.close[i] - 1;
       } else if (i + h < s.close.length && s.dates[i + h] <= sp.to) {
         fwd = s.close[i + h] / s.close[i] - 1;
       }
+      if (explicit && (fwd === null || !isFinite(fwd))) return empty("明示した当時構成の次期リターンが不明です。未来の結果で順位母集団を選び直さず、運用推定を停止します。");
       if (fwd === null || !isFinite(fwd)) continue;
       cands.push({ ticker: s.ticker, sig: sv, fwd });
     }

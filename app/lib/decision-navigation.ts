@@ -3,7 +3,7 @@ import { serializeDecisionContext, type DecisionContext } from "./decision-conte
 /** Keep the population view as a setting, separately from the path population and its outcomes. */
 export function populationViewParams(values: Readonly<Record<string, string>>): URLSearchParams {
   const params = new URLSearchParams();
-  for (const key of ["mode", "indicator", "universe", "threshold"]) {
+  for (const key of ["mode", "indicator", "universe", "threshold", "composition", "compositionId"]) {
     if (values[key] !== undefined) params.set(key, values[key]);
   }
   return params;

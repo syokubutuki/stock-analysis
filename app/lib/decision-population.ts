@@ -4,6 +4,7 @@ import { median, std } from "./stats-significance";
 import type { PricePoint } from "./types";
 import type { UniStock } from "./universe-fetch";
 import type { UniverseDef } from "./universes";
+import { UNIVERSE_HISTORY_VERSION, type ImportedUniverseHistory, type HistorySelection } from "./universe-history";
 
 export const POPULATION_VERSION = "dp-v1.1";
 export const POPULATION_INDICATORS = {
@@ -113,4 +114,27 @@ export function buildCrossPopulation(snapshot: Snapshot, context: DecisionContex
     else observations.push({ ticker: member.ticker, date, value, name: stock.name, excludedInvalidClose: peer.basis.excludedInvalidClose });
   }
   return result(snapshot, context, indicator, threshold, { id: `${POPULATION_VERSION}:cross:${universe.id}:exclude-self`, kind: "same-time-cross-section", unit: "銘柄", definition: `${universe.label}の現行リストを過去へ適用。対象銘柄を除外し、${date}と完全一致する有効終値のある銘柄だけを採用。` }, observations, exclusions, members.length, selfExcluded);
+}
+
+/** Membership does not depend on terminal outcomes. Exact ticker only, without code stitching. */
+export function buildHistoricalCrossPopulation(snapshot: Snapshot, context: DecisionContext, indicator: PopulationIndicator, threshold: number, imported: ImportedUniverseHistory, selection: HistorySelection, stocks: Record<string, UniStock>, now = new Date()): PopulationResult {
+  const targetCompanies = new Set([...selection.knownRecords, ...selection.exclusions].filter((r) => r.ticker === context.ticker).map((r) => r.companyId));
+  const self = selection.members.filter((r) => r.ticker === context.ticker || targetCompanies.has(r.companyId));
+  const selfCompanies = new Set(selection.confirmedCompanyIds.filter((id) => targetCompanies.has(id)));
+  const peers = selection.members.filter((r) => !self.includes(r));
+  const eligible: Record<string, UniStock> = {};
+  for (const r of peers) {
+    const stock = stocks[r.ticker];
+    // A conservative price identity boundary: do not warm up features across re-entry or code changes.
+    const identityError = selection.priceExclusions.find((x) => x.recordId === r.recordId)?.reason;
+    eligible[r.ticker] = identityError ? { name: r.name, prices: [], error: identityError } : !r.priceIdentityBasis ? { name: r.name, prices: [], error: "コード・証券・区間とAPI価格の対応根拠が未申告" }
+      : stock ? { ...stock, prices: stock.prices.filter((p) => p.time >= r.from && (!r.to || p.time < r.to)) } : { name: r.name, prices: [], error: "未取得・取得中断" };
+  }
+  const universe: UniverseDef = { id: `${UNIVERSE_HISTORY_VERSION}:imported:${imported.contentId}`, label: imported.data.label, note: imported.data.coverage.notes, tickers: peers.map((r) => ({ ticker: r.ticker, name: r.name })) };
+  const base = buildCrossPopulation(snapshot, context, indicator, threshold, universe, eligible, now);
+  base.cohort = { ...base.cohort, unit: "会社", definition: `${imported.data.label}の取込済み構成。${selection.date}に発効・公表済みの区間だけ、会社IDで1社1票。区間内の正確なコードのAPI価格のみを使い、再加入gap・旧新コードを連結しない。構成・価格の完全性と当時配信価格は未保証。内容ID ${imported.contentId}` };
+  const conflicts = [...new Map(selection.exclusions.filter((r) => selection.confirmedCompanyIds.includes(r.companyId) && !selfCompanies.has(r.companyId)).map((r) => [r.companyId, r])).values()];
+  base.exclusions.push(...conflicts.map((r) => ({ ticker: r.ticker, date: selection.date, reason: r.reason })));
+  base.counts = { candidates: selection.companyCount, selfExcluded: selfCompanies.size, excluded: base.exclusions.length, adopted: base.observations.length };
+  return base;
 }
