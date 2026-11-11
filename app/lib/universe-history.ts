@@ -1,7 +1,7 @@
 import { isDecisionDate, marketToday, type DecisionMarket } from "./decision-context";
 import { yahooSymbolFromTicker } from "./instrument-resolver";
 
-export const UNIVERSE_HISTORY_VERSION = "uh-v1";
+export const UNIVERSE_HISTORY_VERSION = "uh-v1.1";
 export const HISTORY_STORAGE_PREFIX = "sa:universe-history:v1:";
 export type CompositionScope = "current" | "imported";
 /** Reference only: it does not change S03/S04's same-instrument path cohort. */
@@ -33,12 +33,14 @@ export interface UniverseHistoryData {
   coverage: { from: string; to: string; completeness: "partial" | "claimed-complete"; expectedCompanies: number | null; notes: string };
   records: UniverseHistoryRecord[];
 }
-export interface ImportedUniverseHistory { data: UniverseHistoryData; contentId: string; raw: string; format: "json" | "csv"; fileName: string; importedAt: string }
+export interface ImportedUniverseHistory { data: UniverseHistoryData; contentId: string; raw: string; rawBytesBase64?: string; byteSource?: "bytes" | "legacy-text"; format: "json" | "csv"; fileName: string; importedAt: string }
 export interface HistorySelection {
   date: string;
   members: UniverseHistoryRecord[];
   exclusions: { recordId: string; companyId: string; ticker: string; reason: string }[];
   knownRecords: UniverseHistoryRecord[];
+  /** All published latest alternatives, including contradictory or already-closed events. */
+  latestRecords: UniverseHistoryRecord[];
   companyCount: number;
   confirmedCompanyIds: string[];
   unknownCompanyIds: string[];
@@ -126,16 +128,34 @@ export function parseUniverseHistory(raw: string, format: "csv" | "json"): Retur
     return validateUniverseHistory({ version: 1, id: first.id, label: first.label, market: first.market, source: { name: first.sourceName, url: first.sourceUrl, rights: first.rights, retrievedAt: first.retrievedAt }, coverage: { from: first.coverageFrom, to: first.coverageTo, completeness: first.completeness, expectedCompanies: first.expectedCompanies ? Number(first.expectedCompanies) : null, notes: first.coverageNotes }, records: values.map((r) => ({ recordId: r.recordId, eventId: r.eventId, revision: Number(r.revision), companyId: r.companyId, securityId: r.securityId, ticker: r.ticker, name: r.name, from: r.from, to: r.to || null, reason: r.reason, publishedAt: r.publishedAt || null, revisedAt: r.revisedAt || null, priceIdentityBasis: r.priceIdentityBasis || null, terminal: { status: r.terminalStatus, value: r.terminalValue ? Number(r.terminalValue) : null, currency: r.terminalCurrency || null, basis: r.terminalBasis || null, source: r.terminalSource || null, publishedAt: r.terminalPublishedAt || null } })) });
   } catch (error) { return { data: null, errors: [error instanceof Error ? error.message : "ファイル形式が不正です。"] }; }
 }
-export async function importUniverseHistory(raw: string, format: "csv" | "json", fileName: string, now = new Date()): Promise<ImportedUniverseHistory> {
+export function encodeHistoryBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary);
+}
+export function decodeHistoryBytes(base64: string): Uint8Array {
+  if (base64.length > 2_666_668 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)) throw new Error("保存した原本バイトの形式が不正です。");
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+}
+export function originalHistoryBytes(imported: ImportedUniverseHistory): Uint8Array {
+  return imported.rawBytesBase64 !== undefined ? decodeHistoryBytes(imported.rawBytesBase64) : new TextEncoder().encode(imported.raw);
+}
+/** File callers must supply bytes. String input remains compatible with ordinary pre-existing v1 saves. */
+export async function importUniverseHistory(input: string | Uint8Array, format: "csv" | "json", fileName: string, now = new Date()): Promise<ImportedUniverseHistory> {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
+  if (bytes.length > 2_000_000) throw new Error("原本バイトの上限は2MBです。");
+  let raw: string;
+  try { raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new Error("UTF-8以外のファイルは取り込めません。原本を保持したままUTF-8の別ファイルを用意してください。"); }
   const parsed = parseUniverseHistory(raw, format);
   if (!parsed.data) throw new Error(parsed.errors.slice(0, 12).join(" "));
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  return { data: parsed.data, contentId: Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""), raw, format, fileName, importedAt: now.toISOString() };
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return { data: parsed.data, contentId: Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""), raw, rawBytesBase64: encodeHistoryBytes(bytes), byteSource: typeof input === "string" ? "legacy-text" : "bytes", format, fileName, importedAt: now.toISOString() };
 }
 
 /** Select published revisions first. Terminal evidence never selects membership or comparison candidates. */
 export function selectHistoryMembership(data: UniverseHistoryData, date: string): HistorySelection {
-  const out: HistorySelection = { date, members: [], exclusions: [], knownRecords: [], companyCount: 0, confirmedCompanyIds: [], unknownCompanyIds: [], priceExclusions: [], outsideCoverage: !isDecisionDate(date) || date < data.coverage.from || date > data.coverage.to, unknownPublication: 0, futurePublication: 0, duplicateRows: 0 };
+  const out: HistorySelection = { date, members: [], exclusions: [], knownRecords: [], latestRecords: [], companyCount: 0, confirmedCompanyIds: [], unknownCompanyIds: [], priceExclusions: [], outsideCoverage: !isDecisionDate(date) || date < data.coverage.from || date > data.coverage.to, unknownPublication: 0, futurePublication: 0, duplicateRows: 0 };
   const events = new Map<string, UniverseHistoryRecord[]>();
   for (const r of data.records) {
     const publication = r.revision > 1 ? r.revisedAt : r.publishedAt;
@@ -148,14 +168,15 @@ export function selectHistoryMembership(data: UniverseHistoryData, date: string)
   const isActive = (r: UniverseHistoryRecord) => r.from <= date && (!r.to || date < r.to);
   for (const group of events.values()) {
     const latest = Math.max(...group.map((r) => r.revision)), rows = group.filter((r) => r.revision === latest);
+    out.latestRecords.push(...rows);
     if (rows.length !== 1) {
       const meaning = (r: UniverseHistoryRecord) => JSON.stringify([r.companyId, r.securityId, r.ticker, r.from, r.to, r.reason, r.priceIdentityBasis]);
       if (new Set(rows.map(meaning)).size === 1) { selected.push(...rows); continue; }
-      const possible = rows.some(isActive), companies = new Set(rows.map((r) => r.companyId));
+      const possibleRows = rows.filter(isActive), possible = possibleRows.length > 0, companies = new Set(possibleRows.map((r) => r.companyId));
       if (possible) {
         const certain = rows.every(isActive) && companies.size === 1;
         for (const id of companies) { blockedCompanies.add(id); if (certain) certainConflictCompanies.add(id); else uncertainCompanies.add(id); }
-        for (const r of rows) out.exclusions.push({ recordId: r.recordId, companyId: r.companyId, ticker: r.ticker, reason: certain ? "同一イベント・版の証券が競合。在籍会社は確定、算出証券は不明" : "同一イベント・版で在籍の真偽が競合。在籍自体が不明（確定分母に含めない）" });
+        for (const r of possibleRows) out.exclusions.push({ recordId: r.recordId, companyId: r.companyId, ticker: r.ticker, reason: certain ? "同一イベント・版の証券が競合。在籍会社は確定、算出証券は不明" : "同一イベント・版で在籍の真偽が競合。在籍自体が不明（確定分母に含めない）" });
       }
       continue;
     }
@@ -185,29 +206,73 @@ export function selectHistoryMembership(data: UniverseHistoryData, date: string)
   return out;
 }
 
-/** Exit evidence is descriptive and separately dated; it never creates a return or a synthetic bar. */
+export interface HistoricalTargetIdentity {
+  state: "identified" | "outside" | "unidentified";
+  companyId: string | null;
+  securityId: string | null;
+  priceUsable: boolean;
+  reason: string;
+  record?: UniverseHistoryRecord;
+}
+/** Resolve the code at the basis date before considering older aliases. Later reuse only constrains API identity. */
+export function resolveHistoryTarget(data: UniverseHistoryData, selection: HistorySelection, ticker: string): HistoricalTargetIdentity {
+  const latest = selection.latestRecords.filter((r) => r.ticker === ticker);
+  const active = latest.filter((r) => r.from <= selection.date && (!r.to || selection.date < r.to));
+  const identities = new Set(data.records.filter((r) => r.ticker === ticker).map((r) => `${r.companyId}\u0000${r.securityId}`));
+  const companies = new Set(active.map((r) => r.companyId));
+  if (companies.size === 1) {
+    const companyId = active[0].companyId;
+    const chosen = selection.members.find((r) => r.companyId === companyId && r.ticker === ticker);
+    const priceUsable = !!chosen?.priceIdentityBasis && identities.size === 1;
+    const reason = identities.size > 1 ? "対象コードの再利用があり、現在のAPI価格を基準日の証券と照合できません。対象会社は基準日の有効区間から識別し、比較の現在値・百分位は不明です。"
+      : !chosen ? "対象会社は識別できますが、基準日の対象証券・区間を一意に選べません。比較の現在値・百分位は不明です。"
+      : !chosen.priceIdentityBasis ? "対象会社は識別できますが、API価格と対象証券の対応根拠が未申告です。比較の現在値・百分位は不明です。"
+      : "対象会社・証券を基準日の有効区間で識別。価格対応根拠は原本の申告です。";
+    return { state: "identified", companyId, securityId: chosen?.securityId ?? null, priceUsable, reason, record: chosen };
+  }
+  if (companies.size > 1) return { state: "unidentified", companyId: null, securityId: null, priceUsable: false, reason: "同じ対象コードに複数会社の基準日在籍があり対象会社を識別できません。構成外とは扱わず、比較の現在値・百分位は不明です。" };
+  const historicalCompanies = new Set(latest.map((r) => r.companyId));
+  if (historicalCompanies.size > 1 || (data.records.some((r) => r.ticker === ticker) && !latest.length)) return { state: "unidentified", companyId: null, securityId: null, priceUsable: false, reason: "対象コードの基準日の会社・証券を公表済み情報から識別できません。構成外と識別不明を区別し、比較の現在値・百分位は不明です。" };
+  return { state: "outside", companyId: historicalCompanies.size === 1 ? [...historicalCompanies][0] : null, securityId: null, priceUsable: !latest.length && identities.size <= 1, reason: latest.length ? "対象証券は基準日の取込構成では在籍外です。過去コードの価格を現証券へ置き換えず、比較の現在値・百分位は不明です。" : "対象は取込構成の在籍として確認されていません（構成外・未収録）。対象API指標は構成の証券照合を保証するものではありません。" };
+}
+
+export interface HistoryTerminalAssessment {
+  companyId: string; securityId: string; effectiveDate: string;
+  status: "documented" | "unknown" | "conflicting" | "incomparable";
+  value: number | null; currency: string | null; basis: string | null;
+  sources: string[]; recordIds: string[];
+}
+/** Counts use (company, security, effective exit date); event IDs and company/security totals are separate. */
 export function historyExitSummary(data: UniverseHistoryData, selection: HistorySelection) {
   const counts = Object.fromEntries(reasons.map((reason) => [reason, 0])) as Record<UniverseExitReason, number>;
-  let unknownTerminal = 0, documentedTerminal = 0, laterTerminal = 0;
-  const events = new Map<string, UniverseHistoryRecord[]>();
-  for (const r of selection.knownRecords) if (r.to && r.to <= selection.date) {
-    const key = `${r.companyId}\u0000${r.to}`;
-    const rows = events.get(key) ?? []; rows.push(r); events.set(key, rows);
+  const sourceEvents = new Map<string, UniverseHistoryRecord[]>();
+  for (const r of selection.latestRecords) { const rows = sourceEvents.get(r.eventId) ?? []; rows.push(r); sourceEvents.set(r.eventId, rows); }
+  const exits = new Map<string, UniverseHistoryRecord[]>();
+  let reportedEventCount = 0, ambiguousExitEvents = 0;
+  for (const rows of sourceEvents.values()) {
+    if (!rows.every((r) => r.to && r.to <= selection.date)) continue;
+    reportedEventCount++;
+    const keys = new Set(rows.map((r) => JSON.stringify([r.companyId, r.securityId, r.to])));
+    if (keys.size > 1) { ambiguousExitEvents++; continue; }
+    const key = [...keys][0], prior = exits.get(key) ?? []; prior.push(...rows); exits.set(key, prior);
   }
-  let conflictingTerminal = 0;
-  for (const rows of events.values()) {
-    const reasonSet = new Set(rows.map((r) => r.reason));
-    const reason = reasonSet.size === 1 ? rows[0].reason : "unknown";
+  let unknownTerminal = 0, documentedTerminal = 0, laterTerminal = 0, conflictingTerminal = 0, incomparableTerminal = 0;
+  const companies = new Set<string>(), securities = new Set<string>(), terminals: HistoryTerminalAssessment[] = [];
+  for (const rows of exits.values()) {
+    const first = rows[0]; companies.add(first.companyId); securities.add(JSON.stringify([first.companyId, first.securityId]));
+    const reasonSet = new Set(rows.map((r) => r.reason)), reason = reasonSet.size === 1 ? first.reason : "unknown";
     counts[reason]++;
-    if (["merger", "bankruptcy", "delisted", "unknown"].includes(reason)) {
-      const terms = new Map(rows.map((r) => [JSON.stringify(r.terminal), r.terminal]));
-      // Conflicting exchange evidence is not silently merged and does not select membership.
-      if (terms.size > 1) { conflictingTerminal++; unknownTerminal++; continue; }
-      const terminal = rows[0].terminal;
-      if (terminal.status !== "documented") unknownTerminal++;
-      else if (terminal.publishedAt && marketToday(data.market, new Date(terminal.publishedAt)) <= selection.date) documentedTerminal++;
-      else { unknownTerminal++; laterTerminal++; }
-    }
+    if (!["merger", "bankruptcy", "delisted", "unknown"].includes(reason)) continue;
+    // Publication gating precedes value comparison. Later evidence cannot turn a past known value into a conflict.
+    const available = rows.filter((r) => r.terminal.status === "documented" && r.terminal.publishedAt && marketToday(data.market, new Date(r.terminal.publishedAt)) <= selection.date);
+    const units = new Set(available.map((r) => JSON.stringify([r.terminal.currency, r.terminal.basis])));
+    const values = new Set(available.map((r) => JSON.stringify([r.terminal.value, r.terminal.currency, r.terminal.basis])));
+    const assessment: HistoryTerminalAssessment = { companyId: first.companyId, securityId: first.securityId, effectiveDate: first.to!, status: "unknown", value: null, currency: null, basis: null, sources: [...new Set(available.map((r) => r.terminal.source!))].sort(), recordIds: available.map((r) => r.recordId).sort() };
+    if (!available.length) { unknownTerminal++; if (rows.some((r) => r.terminal.status === "documented")) laterTerminal++; }
+    else if (units.size > 1) { assessment.status = "incomparable"; incomparableTerminal++; unknownTerminal++; }
+    else if (values.size > 1) { assessment.status = "conflicting"; conflictingTerminal++; unknownTerminal++; }
+    else { assessment.status = "documented"; assessment.value = available[0].terminal.value; assessment.currency = available[0].terminal.currency; assessment.basis = available[0].terminal.basis; documentedTerminal++; }
+    terminals.push(assessment);
   }
-  return { counts, unknownTerminal, documentedTerminal, laterTerminal, conflictingTerminal };
+  return { counts, unknownTerminal, documentedTerminal, laterTerminal, conflictingTerminal, incomparableTerminal, exitCompanies: companies.size, exitSecurities: securities.size, exitEvents: exits.size, reportedEventCount, ambiguousExitEvents, terminals };
 }

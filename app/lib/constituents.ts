@@ -72,7 +72,7 @@ export function applyConstituents(input: ApplyConstituentsInput): ApplyConstitue
     if (!isDecisionDate(a.from) || (a.to && (!isDecisionDate(a.to) || a.to <= a.from))) throw new Error("構成の実効区間が不正です。");
     for (let j = 0; j < i; j++) {
       const b = normalized[j];
-      if (a.ticker === b.ticker && a.securityId && b.securityId && (a.securityId !== b.securityId || (a.companyId && b.companyId && a.companyId !== b.companyId))) throw new Error("コード再利用の価格対応が不明です。運用推定に渡せません。");
+      if (a.ticker === b.ticker && ((a.securityId && b.securityId && a.securityId !== b.securityId) || (a.companyId && b.companyId && a.companyId !== b.companyId))) throw new Error("コード再利用の価格対応が不明です。運用推定に渡せません。");
       const sameCompany = a.companyId && b.companyId ? a.companyId === b.companyId : a.ticker === b.ticker;
       const overlap = (!a.to || b.from < a.to) && (!b.to || a.from < b.to);
       if (sameCompany && overlap) throw new Error("同一会社の証券・実効区間が競合しています。訂正済みの一意な区間を渡してください。");

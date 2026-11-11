@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { loadStoredUniverseHistory } from "../../hooks/useUniverseHistory";
 import { test } from "node:test";
 import { applyConstituents, membersOn, membershipWindowOn, parseMembershipCsv } from "../constituents";
 import { computeCrossSectional, DEFAULT_X_PARAMS } from "../cross-sectional-edge";
 import { buildDecisionSnapshot, type DecisionContext } from "../decision-context";
 import { decisionViewHref, populationViewParams } from "../decision-navigation";
 import { buildHistoricalCrossPopulation } from "../decision-population";
-import { HISTORY_CSV_FIELDS, historyExitSummary, importUniverseHistory, parseUniverseHistory, selectHistoryMembership, validateUniverseHistory, type ImportedUniverseHistory } from "../universe-history";
+import { HISTORY_CSV_FIELDS, HISTORY_STORAGE_PREFIX, originalHistoryBytes, encodeHistoryBytes, historyExitSummary, importUniverseHistory, parseUniverseHistory, selectHistoryMembership, validateUniverseHistory, type ImportedUniverseHistory } from "../universe-history";
 import type { PricePoint } from "../types";
 import type { UniStock } from "../universe-fetch";
 import { historyFixture, historyRecord } from "./fixtures/universe-history-fixture";
@@ -54,7 +56,9 @@ test("S10公表/取得: 取得後の公表・訂正・終端は拒否、取得�
 test("S10退場: 倒産・合併・指数除外・停止・実値不明と後日対価を区別", () => {
   const data = historyFixture(), selection = selectHistoryMembership(data, "2026-06-01");
   const summary = historyExitSummary(data, selection);
-  assert.deepEqual(summary, { counts: { active: 0, "index-drop": 1, "code-change": 1, merger: 1, bankruptcy: 1, delisted: 0, suspended: 0, unknown: 0 }, unknownTerminal: 2, documentedTerminal: 0, laterTerminal: 1, conflictingTerminal: 0 });
+  assert.deepEqual(summary.counts, { active: 0, "index-drop": 1, "code-change": 1, merger: 1, bankruptcy: 1, delisted: 0, suspended: 0, unknown: 0 });
+  assert.deepEqual([summary.unknownTerminal, summary.documentedTerminal, summary.laterTerminal, summary.conflictingTerminal, summary.incomparableTerminal], [2, 0, 1, 0, 0]);
+  assert.deepEqual([summary.exitCompanies, summary.exitSecurities, summary.exitEvents, summary.reportedEventCount], [4, 4, 4, 4]);
   assert.equal(historyExitSummary(data, selectHistoryMembership(data, date)).documentedTerminal, 1);
   const changed = structuredClone(data); changed.records.find((r) => r.recordId === "B")!.terminal = { status: "documented", value: 0, currency: "JPY", basis: "旧株あたり", source: "urn:fixture", publishedAt: "2026-10-01T00:00:00Z" };
   assert.deepEqual(selectHistoryMembership(changed, "2026-04-01").members.map((r) => r.recordId), selectHistoryMembership(data, "2026-04-01").members.map((r) => r.recordId));
@@ -73,13 +77,13 @@ test("S10重複: 同一意味だけ重複排除、重複区間・二証券は会
   }
 });
 
-test("S10対価競合は未知を開示し、対価判明の有無で当日の在籍を選別しない", () => {
+test("S10未知の報告があっても公表済みの実対価を採用し、当日の在籍を選別しない", () => {
   const a = historyRecord("a", { ticker: "A", companyId: "A", securityId: "A-share", to: "2026-09-01", reason: "merger" });
   const b = { ...a, recordId: "b", eventId: "b", terminal: { status: "documented" as const, value: 0, currency: "JPY", basis: "株あたり", source: "urn:fixture", publishedAt: "2026-10-01T00:00:00Z" } };
   const data = historyFixture([a, b]);
   assert.equal(selectHistoryMembership(data, date).members.length, 1);
   const summary = historyExitSummary(data, selectHistoryMembership(data, "2026-10-20"));
-  assert.equal(summary.counts.merger, 1); assert.equal(summary.conflictingTerminal, 1); assert.equal(summary.unknownTerminal, 1);
+  assert.equal(summary.counts.merger, 1); assert.equal(summary.conflictingTerminal, 0); assert.equal(summary.unknownTerminal, 0); assert.equal(summary.documentedTerminal, 1);
 });
 
 test("S10コード再利用: 後日の別証券は過去の在籍を消さず、現在APIの照合制約だけにする", () => {
@@ -179,4 +183,85 @@ test("S10同イベント競合: 在籍の真偽が不明な会社を確定分母
   assert.equal(known.companyCount, 1); assert.deepEqual(known.confirmedCompanyIds, ["C"]); assert.deepEqual(known.unknownCompanyIds, []); assert.equal(known.members.length, 0);
   assert.match(known.exclusions[0].reason, /別イベントで会社在籍は確定/);
   assert.deepEqual(buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(independentlyKnown), known, { C: series("C") }, now).counts, { candidates: 1, selfExcluded: 0, excluded: 1, adopted: 0 });
+});
+
+
+test("S10独立反例: 対象コードを基準日で解決し旧会社AAAを残す。対象API照合不可なら現在値・順位は不明", () => {
+  const rows = [historyRecord("old", { companyId: "A", securityId: "a0", ticker: "TARGET", to: "2026-04-01", reason: "code-change" }), historyRecord("new-code", { companyId: "A", securityId: "a0", ticker: "AAA", from: "2026-04-01" }), historyRecord("reuser", { companyId: "B", securityId: "b0", ticker: "TARGET", from: "2026-05-01" }), historyRecord("OTHER"), historyRecord("LAST")];
+  const data = historyFixture(rows), selection = selectHistoryMembership(data, date);
+  const stocks = Object.fromEntries(rows.map((r) => [r.ticker, series(r.ticker)]));
+  const r = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(data), selection, stocks, now);
+  assert.deepEqual(r.counts, { candidates: 4, selfExcluded: 1, excluded: 0, adopted: 3 });
+  assert.deepEqual(r.observations.map((p) => p.companyId), ["A", "OTHER", "LAST"]);
+  assert.equal(r.targetIdentity?.companyId, "B"); assert.equal(r.current, null); assert.equal(r.stats.percentile, null); assert.match(r.currentUnavailableReason!, /再利用/);
+  const outside = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(historyFixture([historyRecord("OTHER")])), selectHistoryMembership(historyFixture([historyRecord("OTHER")]), date), { OTHER: series("OTHER") }, now);
+  assert.equal(outside.targetIdentity?.state, "outside"); assert.notEqual(outside.current, null);
+  const unknown = historyFixture([historyRecord("x", { ticker: "TARGET", publishedAt: null })]);
+  const missing = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(unknown), selectHistoryMembership(unknown, date), {}, now);
+  assert.equal(missing.targetIdentity?.state, "unidentified"); assert.equal(missing.current, null);
+});
+
+test("S10独立反例: 同じコードの二会社をそれぞれ除外し、確定分母=自己+除外+採用", () => {
+  const data = historyFixture([historyRecord("shared1", { companyId: "A", ticker: "XYZ" }), historyRecord("shared2", { companyId: "B", ticker: "XYZ" }), historyRecord("OTHER"), historyRecord("LAST")]);
+  const r = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(data), selectHistoryMembership(data, date), { XYZ: series("XYZ"), OTHER: series("OTHER"), LAST: series("LAST") }, now);
+  assert.deepEqual(r.counts, { candidates: 4, selfExcluded: 0, excluded: 2, adopted: 2 });
+  assert.deepEqual(r.exclusions.map((e) => [e.companyId, e.ticker]), [["A", "XYZ"], ["B", "XYZ"]]);
+  assert.equal(r.counts.candidates, r.counts.selfExcluded + r.counts.excluded + r.counts.adopted);
+});
+
+test("S10独立反例: 競合の全解釈で非在籍のB証券は正常なB別イベントを妨げない", () => {
+  const a = historyRecord("a", { eventId: "collision", companyId: "A", ticker: "AAA" });
+  const inactive = historyRecord("inactive", { eventId: "collision", companyId: "B", ticker: "BBB", to: "2026-07-01", reason: "index-drop" });
+  const normal = historyRecord("normal", { companyId: "B", ticker: "BBN" });
+  const data = historyFixture([a, inactive, normal]), selection = selectHistoryMembership(data, date);
+  assert.deepEqual(selection.unknownCompanyIds, ["A"]); assert.deepEqual(selection.confirmedCompanyIds, ["B"]); assert.equal(selection.members[0].ticker, "BBN");
+  const r = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(data), selection, { BBN: series("BBN") }, now);
+  assert.deepEqual(r.counts, { candidates: 1, selfExcluded: 0, excluded: 0, adopted: 1 });
+});
+
+const cashTerminal = { status: "documented" as const, value: 10, currency: "JPY", basis: "cash per old security", source: "urn:test", publishedAt: "2026-07-01T01:00:00Z" };
+function exitRecord(id: string, patch: Parameters<typeof historyRecord>[1] = {}) { return historyRecord(id, { companyId: "A", securityId: "A1", ticker: "AAA", to: "2026-06-15", reason: "merger", terminal: cashTerminal, ...patch }); }
+function exitSummary(rows: ReturnType<typeof historyRecord>[]) { const data = historyFixture(rows); return historyExitSummary(data, selectHistoryMembership(data, date)); }
+
+test("S10独立反例: 終端の公表ゲートを先に適用し、後日20を追加しても当日の10を維持", () => {
+  const before = exitSummary([exitRecord("before")]);
+  const after = exitSummary([exitRecord("before"), exitRecord("later", { terminal: { ...cashTerminal, value: 20, publishedAt: "2026-10-01T00:00:00Z" } })]);
+  assert.deepEqual(after.counts, before.counts); assert.deepEqual(after.terminals, before.terminals);
+  assert.equal(after.documentedTerminal, 1); assert.equal(after.unknownTerminal, 0); assert.equal(after.conflictingTerminal, 0); assert.equal(after.terminals[0].value, 10);
+});
+
+test("S10独立反例: 証券別対価、別出典の同値裏付け、同一証券対価矛盾を分離", () => {
+  const separate = exitSummary([exitRecord("ordinary"), exitRecord("preferred", { securityId: "PREF", ticker: "PREF", terminal: { ...cashTerminal, value: 30 } })]);
+  assert.deepEqual([separate.exitCompanies, separate.exitSecurities, separate.exitEvents, separate.documentedTerminal, separate.conflictingTerminal], [1, 2, 2, 2, 0]);
+  const supported = exitSummary([exitRecord("one"), exitRecord("two", { terminal: { ...cashTerminal, source: "urn:independent" } })]);
+  assert.equal(supported.documentedTerminal, 1); assert.equal(supported.conflictingTerminal, 0); assert.deepEqual(supported.terminals[0].sources, ["urn:independent", "urn:test"]);
+  const conflict = exitSummary([exitRecord("one"), exitRecord("two", { terminal: { ...cashTerminal, value: 20 } })]);
+  assert.equal(conflict.documentedTerminal, 0); assert.equal(conflict.conflictingTerminal, 1); assert.equal(conflict.terminals[0].value, null);
+  const incomparable = exitSummary([exitRecord("one"), exitRecord("two", { terminal: { ...cashTerminal, currency: "USD" } })]);
+  assert.equal(incomparable.incomparableTerminal, 1); assert.equal(incomparable.conflictingTerminal, 0);
+  const closedConflict = exitSummary([exitRecord("one", { eventId: "same" }), exitRecord("two", { eventId: "same", reason: "bankruptcy" })]);
+  assert.deepEqual([closedConflict.exitCompanies, closedConflict.exitSecurities, closedConflict.exitEvents, closedConflict.counts.unknown], [1, 1, 1, 1]);
+});
+
+test("S10独立反例: 旧アダプターはsecurityId未指定でも同一コードの別会社を拒否しlegacyを維持", () => {
+  assert.throws(() => applyConstituents({ pricesByTicker: {}, intervals: [{ ticker: "XYZ", companyId: "A", from: "2025-01-01", to: "2025-08-01" }, { ticker: "XYZ", companyId: "B", from: "2025-09-01" }] }), /コード再利用/);
+  const legacy = applyConstituents({ pricesByTicker: { XYZ: series("XYZ").prices }, intervals: [{ ticker: "XYZ", from: "2025-01-01", to: "2025-08-01" }, { ticker: "XYZ", from: "2025-09-01" }] });
+  assert.equal(legacy.membership.XYZ.length, 2);
+});
+
+test("S10独立反例: BOM付きUTF-8の原本SHA/出力バイトと通常v1保存を保持、非UTF8は拒否", async () => {
+  const raw = JSON.stringify(historyFixture([exitRecord("one")]));
+  const plain = new TextEncoder().encode(raw), bom = new Uint8Array(plain.length + 3); bom.set([0xef, 0xbb, 0xbf]); bom.set(plain, 3);
+  const bytes = await importUniverseHistory(bom, "json", "bom.json", now);
+  assert.equal(bytes.contentId, createHash("sha256").update(bom).digest("hex"));
+  assert.deepEqual(originalHistoryBytes(bytes), bom); assert.equal(bytes.raw.charCodeAt(0), 0xfeff);
+  await assert.rejects(importUniverseHistory(new Uint8Array([0xff, 0xfe, 0x7b, 0]), "json", "utf16.json", now), /UTF-8以外/);
+  await assert.rejects(importUniverseHistory(new Uint8Array([0x7b, 0x22, 0x82, 0x22, 0x7d]), "json", "sjis.json", now), /UTF-8以外/);
+  const plainId = createHash("sha256").update(plain).digest("hex"), oldDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const stored = new Map([[HISTORY_STORAGE_PREFIX + plainId, JSON.stringify({ raw, format: "json", fileName: "legacy.json", importedAt: now.toISOString() })], [HISTORY_STORAGE_PREFIX + bytes.contentId, JSON.stringify({ storageVersion: 2, rawBytesBase64: encodeHistoryBytes(bom), format: "json", fileName: "bom.json" })]]);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => stored.get(key) ?? null } });
+  try {
+    const legacy = await loadStoredUniverseHistory(plainId); assert.equal(legacy.contentId, plainId); assert.equal(legacy.raw, raw); assert.equal(legacy.byteSource, "legacy-text");
+    assert.deepEqual(originalHistoryBytes(await loadStoredUniverseHistory(bytes.contentId)), bom);
+  } finally { if (oldDescriptor) Object.defineProperty(globalThis, "localStorage", oldDescriptor); else Reflect.deleteProperty(globalThis, "localStorage"); }
 });
