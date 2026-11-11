@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { capturePaths } from "../../lib/decision-record-capture";
 import { DEFAULT_COMPARISON_LOSS, decisionViewHref, populationViewParams, withComparisonLoss } from "../../lib/decision-navigation";
 import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { buildDecisionPaths, PATH_CONDITIONS, PATHS_VERSION, type PathCondition, type PathGroup } from "../../lib/decision-paths";
@@ -55,6 +56,7 @@ export default function DecisionPathsWorkspace() {
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
   const result = useMemo(() => snapshot?.ok && context ? buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct) : null, [snapshot, context, state.upperPct]);
+  useEffect(() => { if (context && snapshot?.ok && result) capturePaths(context, snapshot, result); }, [context, snapshot, result]);
   const baseline = result?.groups[0], active = result?.groups.find((group) => group.id === state.condition);
   const selected = active?.paths.find((path) => path.candidate.id === selectedId) ?? active?.paths[0];
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));

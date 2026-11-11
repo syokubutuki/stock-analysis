@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { capturePopulation } from "../../lib/decision-record-capture";
 import { decisionViewHref } from "../../lib/decision-navigation";
 import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { buildCrossPopulation, buildHistoryPopulation, POPULATION_INDICATORS, POPULATION_VERSION, type PopulationIndicator } from "../../lib/decision-population";
@@ -85,6 +86,7 @@ export default function DecisionPopulationWorkspace() {
     return [history, ...(stocks ? [selected, reference].map((universe) => buildCrossPopulation(snapshot, context, state.indicator, state.threshold, universe, stocks)) : [])];
   }, [context, snapshot, state.indicator, state.threshold, stocks, selected, reference]);
   const active = state.mode === "history" ? results[0] : results[1];
+  useEffect(() => { if (context && snapshot?.ok && active) capturePopulation(context, state.values, snapshot, active); }, [context, snapshot, active, state.values]);
   const unit = state.indicator === "volatility-20" ? "%/年" : "%";
   const set = (key: string, value: string) => setValues((previous) => ({ ...previous, [key]: value }));
   const submit = (event: FormEvent<HTMLFormElement>) => {

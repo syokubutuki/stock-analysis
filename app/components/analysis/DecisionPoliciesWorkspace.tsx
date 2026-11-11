@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { displayedPaths, displayedPopulation, storeDecisionDraft } from "../../lib/decision-record-capture";
+import { freezeDecision } from "../../lib/decision-records";
 import { DEFAULT_COMPARISON_LOSS, decisionViewHref, populationViewParams, withComparisonLoss } from "../../lib/decision-navigation";
 import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
-import { PATH_CONDITIONS, type PathCondition } from "../../lib/decision-paths";
+import { buildDecisionPaths, PATH_CONDITIONS, type PathCondition } from "../../lib/decision-paths";
 import { buildDecisionPolicies, DEFAULT_POLICY_SETTINGS, POLICY_LABELS, POLICIES_VERSION, REENTRY_RULES, validatePolicySettings, type PolicySettings } from "../../lib/decision-policies";
 import type { StockData } from "../../lib/types";
 import DataQualityNotice from "./DataQualityNotice";
@@ -54,6 +56,15 @@ export default function DecisionPoliciesWorkspace() {
     params.set("lossThreshold", String(Number(values.lowerPct) / 100)); if (values.benchmark) params.set("benchmark", values.benchmark);
     window.history.pushState(null, "", `/decision/compare?${params}`); const next = readState(); setState(next); setValues(next.values);
   };
+  const recordDecision = () => {
+    if (!context || !snapshot?.ok || !result) return;
+    const paths = buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct);
+    const frozen = freezeDecision(snapshot, context, state.values, displayedPaths(context, snapshot, paths), result, displayedPopulation());
+    const draftId = crypto.randomUUID();
+    if (!storeDecisionDraft({ draftId, frozen, compareUrl: window.location.pathname + window.location.search })) { window.alert("表示スナップショットを端末に保存できません。空き容量・ブラウザの保存設定を確認してください。"); return; }
+    const params = new URLSearchParams(window.location.search); params.set("draftId", draftId);
+    window.location.assign(`/decision/theses?${params}`);
+  };
   const back = context ? `${decisionViewHref(context, state.values, "/decision/paths")}&condition=${state.condition}&upperPct=${state.upperPct}` : "/decision/paths";
   return <div className="min-h-screen bg-slate-50 text-slate-900"><main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
     <nav className="flex flex-wrap gap-4 text-sm text-blue-700 underline"><Link href={back}>類似局面の経路へ戻る</Link><Link href={context ? decisionViewHref(context, state.values) : "/decision"}>判断の入口へ</Link></nav>
@@ -95,7 +106,8 @@ export default function DecisionPoliciesWorkspace() {
       {selected && result.status === "ready" && <section className={box}><h2 className="font-bold">同じ個別経路で4方針を点検</h2><label className="block text-sm">事例の判断日<select className={input} value={selected.id} onChange={(e) => setSelectedId(e.target.value)}>{result.cases.map((item) => <option key={item.id} value={item.id}>{item.decisionDate} → {item.terminalDate}</option>)}</select></label><p className="text-xs">事例の判断終値 {selected.decisionClose} {selected.currency}、初期合成数量 {fmt(selected.initialShares, "単位")}。判断後の値動きが同じでも売買時点・費用・露出が違います。</p><DecisionPoliciesChart item={selected} /><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{["方針", "終端資金", "損益", "保有との差", "費用", "売買代金", "再参入"].map((label) => <th key={label} className="p-2 whitespace-nowrap">{label}</th>)}</tr></thead><tbody>{selected.runs.map((run) => <tr key={run.id} className="border-t"><th className="p-2 whitespace-nowrap">{POLICY_LABELS[run.id]}</th><td className="p-2 whitespace-nowrap">{fmt(run.finalCapital, ` ${selected.currency}`)}</td><td className="p-2">{fmt(run.returnPct)}</td><td className="p-2">{fmt(run.differenceFromHoldPct, "pt")}</td><td className="p-2">{fmt(run.fees, "")}</td><td className="p-2">{fmt(run.tradedNotional, "")}</td><td className="p-2 whitespace-nowrap">{reentryLabel[run.reentryStatus]}</td></tr>)}</tbody></table></div>
         {selected.runs.map((run) => <details key={run.id}><summary className="cursor-pointer text-sm font-semibold">{POLICY_LABELS[run.id]}の注文・資金台帳</summary><div className="mt-3 space-y-3"><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{["注文", "信号/予定step", "執行日/step", "価格", "数量", "代金", "費用", "順延/状態"].map((label) => <th key={label} className="p-2 whitespace-nowrap">{label}</th>)}</tr></thead><tbody>{run.orders.map((o, index) => <tr key={index} className="border-t"><td className="p-2 whitespace-nowrap">{orderLabel[o.kind]}</td><td className="p-2">{o.signalStep}/{o.scheduledStep}</td><td className="p-2 whitespace-nowrap">{o.date ?? "未執行"}/{o.executedStep ?? "—"}</td><td className="p-2">{fmt(o.price, "")}</td><td className="p-2">{fmt(o.shares, "")}</td><td className="p-2">{fmt(o.notional, "")}</td><td className="p-2">{fmt(o.fee, "")}</td><td className="p-2 min-w-40">{o.deferredSteps.length ? `順延step ${o.deferredSteps.join(",")}。` : ""}{o.reason ?? "仮想執行"}</td></tr>)}</tbody></table></div><div className="max-h-60 overflow-auto"><table className="w-full text-left text-xs"><thead><tr>{["step/日付", "現金", "残数量", "終値資産", "売買前の寄り資産"].map((label) => <th key={label} className="p-2 whitespace-nowrap">{label}</th>)}</tr></thead><tbody>{run.points.map((p) => <tr key={p.step} className="border-t"><td className="p-2 whitespace-nowrap">{p.step}/{p.date}{p.valuation === "liquidated" && " 清算後"}</td><td className="p-2">{fmt(p.cash, "")}</td><td className="p-2">{fmt(p.shares, "")}</td><td className="p-2">{fmt(p.equity, "")}</td><td className="p-2">{fmt(p.openingEquityBeforeActions, "")}</td></tr>)}</tbody></table></div></div></details>)}
       </section>}
-      <details className={box}><summary className="cursor-pointer text-sm font-semibold">設定・母集団・入力の識別（後続記録用）</summary><p className="text-xs leading-6">版 {result.modelVersion} / {result.pathsVersion}。母集団ID {result.populationId}、入力ID {result.inputId}。入力IDは時点内の価格・OHLC・出来高・通貨・版を含む内容ラベルで、真正性や当時配信値の保証ではありません。結果はcontext/設定/群/基準/個別価格・取引・集計を保持します。保存処理・前向き記録は後続機能です。</p><p className="break-all text-xs leading-6">{result.settingsId}</p></details>
+      <details className={box}><summary className="cursor-pointer text-sm font-semibold">設定・母集団・入力の識別（後続記録用）</summary><p className="text-xs leading-6">版 {result.modelVersion} / {result.pathsVersion}。母集団ID {result.populationId}、入力ID {result.inputId}。入力IDは時点内の価格・OHLC・出来高・通貨・版を含む内容ラベルで、真正性や当時配信値の保証ではありません。結果はcontext/設定/群/基準/個別価格・取引・集計を保持します。ここから判断の記録画面へ進むと、この結果を凍結できます。</p><p className="break-all text-xs leading-6">{result.settingsId}</p></details>
+      <section className={box}><h2 className="font-bold">この比較を判断として残す</h2><p className="text-sm leading-7">選んだ方針・見送り、理由、棄却条件を入力し、この場で表示した設定と数値を凍結します。元の損失閾値と比較仮定は別に保存します。</p><button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white" onClick={recordDecision}>同じ設定・表示値で判断を記録する</button></section>
       <EvidenceSummary evidence={{ method: "model-assumption", statement: "同じ過去経路に事前指定の方針を当てる反実仮想モデルです。実現損益・現実の執行実績・因果効果ではありません。", modelVersion: POLICIES_VERSION, settingsId: result.settingsId, sample: { count: result.counts.executable, unit: "共通執行計算可能な過去経路", dependence: "S03の予定非重複後も特徴窓・危機集中・長期依存が残る" }, comparison: `同銘柄・選択群${state.condition}・残り${result.remaining ?? "不明"}日・同資本。保有継続との差。`, performance: { status: "unmeasured", description: "将来の投資効果・時系列分離/前向き成績は未計測" }, limitations: ["共通の完了・終端執行可能集合に限る経験統計。除外・打切りの偏りは未補正。", "日中の順序・実際の流動性・寄り引けの執行を保証しない。税・現金金利0。", "縮小による露出の低下は予測力の改善ではない。取得・調整・修復全体の時点再現は未保証。"] }} />
     </>}
     <DecisionPoliciesGuide />
