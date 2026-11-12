@@ -218,7 +218,9 @@ export interface HistoricalTargetIdentity {
 export function resolveHistoryTarget(data: UniverseHistoryData, selection: HistorySelection, ticker: string): HistoricalTargetIdentity {
   const latest = selection.latestRecords.filter((r) => r.ticker === ticker);
   const active = latest.filter((r) => r.from <= selection.date && (!r.to || selection.date < r.to));
-  const identities = new Set(data.records.filter((r) => r.ticker === ticker).map((r) => `${r.companyId}\u0000${r.securityId}`));
+  const codeRecords = data.records.filter((r) => r.ticker === ticker);
+  const identities = new Set(codeRecords.map((r) => `${r.companyId}\u0000${r.securityId}`));
+  const codeCompanies = new Set(codeRecords.map((r) => r.companyId));
   const companies = new Set(active.map((r) => r.companyId));
   if (companies.size === 1) {
     const companyId = active[0].companyId;
@@ -232,7 +234,7 @@ export function resolveHistoryTarget(data: UniverseHistoryData, selection: Histo
   }
   if (companies.size > 1) return { state: "unidentified", companyId: null, securityId: null, priceUsable: false, reason: "同じ対象コードに複数会社の基準日在籍があり対象会社を識別できません。構成外とは扱わず、比較の現在値・百分位は不明です。" };
   const historicalCompanies = new Set(latest.map((r) => r.companyId));
-  if (identities.size > 1 || historicalCompanies.size > 1 || (data.records.some((r) => r.ticker === ticker) && !latest.length)) return { state: "unidentified", companyId: null, securityId: null, priceUsable: false, reason: "対象コードの基準日の会社・証券を公表済み情報から識別できません。構成外と識別不明を区別し、比較の現在値・百分位は不明です。" };
+  if (codeCompanies.size > 1 || historicalCompanies.size > 1 || (data.records.some((r) => r.ticker === ticker) && !latest.length)) return { state: "unidentified", companyId: null, securityId: null, priceUsable: false, reason: "対象コードの基準日の会社・証券を公表済み情報から識別できません。構成外と識別不明を区別し、比較の現在値・百分位は不明です。" };
   return { state: "outside", companyId: historicalCompanies.size === 1 ? [...historicalCompanies][0] : null, securityId: null, priceUsable: !latest.length && identities.size <= 1, reason: latest.length ? "対象証券は基準日の取込構成では在籍外です。過去コードの価格を現証券へ置き換えず、比較の現在値・百分位は不明です。" : "対象は取込構成の在籍として確認されていません（構成外・未収録）。対象API指標は構成の証券照合を保証するものではありません。" };
 }
 

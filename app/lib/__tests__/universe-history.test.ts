@@ -290,3 +290,34 @@ test("S10再利用gap: 基準日の対象在籍なしで別会社への再利用
   assert.deepEqual(control.counts, { candidates: 3, selfExcluded: 1, excluded: 0, adopted: 2 });
   assert.ok(Math.abs(control.stats.median! - 5.5) < 1e-12); assert.equal(control.stats.fractionBelowThreshold, 0);
 });
+
+
+test("S10会社と証券の識別境界: 同一会社の逐次二証券では自己1、別会社再利用gapは自己未確定", () => {
+  const first = historyRecord("first-security", { companyId: "A", securityId: "a1", ticker: "TARGET", to: "2026-03-01", reason: "code-change" });
+  const second = historyRecord("second-security", { companyId: "A", securityId: "a2", ticker: "TARGET", from: "2026-03-01", to: "2026-04-01", reason: "code-change" });
+  const alias = historyRecord("current-alias", { companyId: "A", securityId: "a2", ticker: "AAA", from: "2026-04-01" });
+  const others = [historyRecord("OTHER"), historyRecord("LAST")];
+  const sourceRows = [first, second, alias, ...others];
+  const peer = (ticker: string, terminal: number, basis: string): UniStock => ({ name: ticker, prices: Array.from({ length: 6 }, (_, i) => { const close = i === 5 ? terminal : 100; return { time: new Date(Date.parse(basis) - (5 - i) * 86400000).toISOString().slice(0, 10), open: close, close, high: close, low: close, volume: 50 }; }) });
+  const calculate = (rows: typeof sourceRows, basis: string) => {
+    const ctx = { ...context, asOf: basis }, target = peer("TARGET", 105, basis);
+    const snap = buildDecisionSnapshot({ ...target, ticker: "TARGET", currency: "JPY" }, ctx, now); if (!snap.ok) throw Error(snap.error);
+    const data = historyFixture(rows), selection = selectHistoryMembership(data, basis);
+    return { selection, result: buildHistoricalCrossPopulation(snap, ctx, "return-5", -5, imported(data), selection, { TARGET: target, AAA: peer("AAA", 90, basis), OTHER: peer("OTHER", 101, basis), LAST: peer("LAST", 110, basis) }, now) };
+  };
+  for (const rows of [sourceRows, [...sourceRows].reverse()]) {
+    for (const [basis, ticker, security] of [["2026-02-28", "TARGET", "a1"], ["2026-03-01", "TARGET", "a2"], ["2026-03-31", "TARGET", "a2"], ["2026-04-01", "AAA", "a2"], [date, "AAA", "a2"]]) {
+      const { selection, result: r } = calculate(rows, basis);
+      assert.deepEqual(selection.members.filter((m) => m.companyId === "A").map((m) => [m.ticker, m.securityId]), [[ticker, security]]);
+      assert.equal(r.targetIdentity?.companyId, "A"); assert.equal(r.targetIdentity?.priceUsable, false);
+      assert.deepEqual(r.counts, { candidates: 3, selfExcluded: 1, excluded: 0, adopted: 2 });
+      assert.deepEqual(new Set(r.observations.map((m) => m.companyId)), new Set(["OTHER", "LAST"]));
+      assert.equal(r.current, null); assert.equal(r.stats.percentile, null); assert.ok(Math.abs(r.stats.median! - 5.5) < 1e-12); assert.equal(r.stats.fractionBelowThreshold, 0);
+    }
+  }
+  const future = historyRecord("future-company", { companyId: "B", securityId: "b0", ticker: "TARGET", from: "2026-10-01", publishedAt: "2026-09-01T00:00:00Z" });
+  const gap = calculate([...sourceRows, future], date).result;
+  assert.equal(gap.targetIdentity?.companyId, null); assert.equal(gap.targetIdentity?.state, "unidentified");
+  assert.deepEqual(gap.counts, { candidates: 3, selfExcluded: 0, excluded: 0, adopted: 3 });
+  assert.equal(gap.current, null); assert.equal(gap.stats.percentile, null); assert.ok(Math.abs(gap.stats.median! - 1) < 1e-12); assert.equal(gap.stats.fractionBelowThreshold, 1 / 3);
+});
