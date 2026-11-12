@@ -183,7 +183,8 @@ const shape = (required: Record<string, Check>, optional: Record<string, Check> 
 const exact = (required: Record<string, Check>): Check => (v) => shape(required)(v) && Object.keys(v as object).length === Object.keys(required).length;
 const strings = list(str);
 const counts = (...keys: string[]): Check => shape(Object.fromEntries(keys.map((k) => [k, count])));
-const pair = (test: Check): Check => (v) => Array.isArray(v) && v.length === 2 && v.every(test) && v[0] <= v[1];
+// Interval statistics are compared in percentage points; loss fractions are scaled by 100.
+const pair = (test: Check, toPercentagePoints = 1): Check => (v) => Array.isArray(v) && v.length === 2 && v.every(test) && compareDecisionPercent(v[0] * toPercentagePoints, v[1] * toPercentagePoints) <= 0;
 const quality: Check = nullable(shape({
   repaired: list(shape({ from: date, to: date, days: count, factor: positive, anchorBefore: date, anchorAfter: date, points: list(shape({ time: date, closeBefore: num, closeAfter: num, volumeBefore: num, volumeAfter: num })) })),
   suspects: list(shape({ time: date, logReturn: num })),
@@ -195,7 +196,7 @@ const recoveryCounts = counts("not-declined", "recovered", "unrecovered");
 const pathGroup = shape({ id: one("unconditional", "return", "volatility", "joint"), label: str,
   counts: counts("candidates", "featureEligible", "matched", "overlapExcluded", "adopted", "complete", "censored"), overlapExcludedId: nonempty, adoptedId: nonempty,
   bands: list(shape({ step: count, n: count, q10: nullable(num), q50: nullable(num), q90: nullable(num) }), 2521), terminal: pathSummary, adverseComplete: pathSummary, adversePartial: pathSummary,
-  interval: shape({ meanPct: nullable(pair(num)), lossFraction: nullable(pair(fraction)), reason: nullable(str), completeCount: count, nonOverlappingBlocks: count }),
+  interval: shape({ meanPct: nullable(pair(num)), lossFraction: nullable(pair(fraction, 100)), reason: nullable(str), completeCount: count, nonOverlappingBlocks: count }),
   recoveryCounts: shape({ "not-declined": count, recovered: count, unrecovered: count, censored: count }), passageCounts: counts("upper", "lower", "not-reached", "censored"), years: list(shape({ year: str, adopted: count, complete: count, censored: count })) });
 const pathsCheck = shape({ version: one(PATHS_VERSION), source: one("displayed-S03", "S04-path-calculation"), observedAt: str, inputId: nonempty, equalityRule: one(EQUALITY_RULE), status: pathStatus, reason: nullable(str), mode: one("start", "elapsed", "unknown"), horizon: count, elapsed: nullable(count), remaining: nullable(count), current: nullable(shape({ returnPct: num, volatilityPct: num })), lowerThresholdPct: num, upperThresholdPct: positive, settingsId: nonempty, target: shape({ kind: one("terminal-close-return"), basisDate: date, basisClose: positive, currency: nonempty, remaining: nullable(count), operator: one("lte"), lowerThresholdPct: num, returnUnit: one("percent"), probabilityUnit: one("fraction"), quantileMethod: one("linear-(n-1)"), bandQuantiles: (v) => Array.isArray(v) && v.length === 2 && v[0] === 0.1 && v[1] === 0.9 }), candidateCount: count, exclusions: list(shape({ date, reason: str })), groups: list(pathGroup, 4) }, {
   bandsCoverage: one("all-steps"),
@@ -238,7 +239,7 @@ function validPolicySummary(summary: FrozenPolicies["summaries"][number]): boole
   const values = [summary.meanPct, summary.medianPct, summary.q10Pct, summary.meanDifferencePct, summary.q10DifferencePct, summary.meanAdversePct, summary.worstAdversePct, summary.meanFees, summary.meanTurnover, summary.meanTrades];
   if (Object.values(summary.recoveryCounts).reduce((a, b) => a + b, 0) !== summary.n) return false;
   if (summary.n === 0) return [...values, summary.lossFraction, summary.meanRecoveryStep, summary.meanWaitAfterDecline].every((value) => value === null);
-  return values.every((value) => value !== null) && quantilesInOrder([summary.q10Pct, summary.medianPct]) && summary.meanFees! >= 0 && summary.meanTurnover! >= 0 && summary.meanTrades! >= 0 && summary.meanAdversePct! <= 0 && summary.worstAdversePct! <= summary.meanAdversePct! && (summary.lossFraction !== null || !!summary.lossPrecisionReason);
+  return values.every((value) => value !== null) && quantilesInOrder([summary.q10Pct, summary.medianPct]) && summary.meanFees! >= 0 && summary.meanTurnover! >= 0 && summary.meanTrades! >= 0 && compareDecisionPercent(summary.meanAdversePct!, 0) <= 0 && compareDecisionPercent(summary.worstAdversePct!, summary.meanAdversePct!) <= 0 && (summary.lossFraction !== null || !!summary.lossPrecisionReason);
 }
 export function validateDecisionRecord(value: unknown, now = new Date()): value is DecisionRecordInput {
   try {

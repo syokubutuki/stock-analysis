@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalDecisionJson, decisionReceipt, decisionPathBandCoverage, decisionRecordForwardStatus, freezeDecision, inspectDecisionRecord, validateDecisionRecord, validateDecisionAmendment, validateSavedDecisionRecord, type DecisionRecord } from "../decision-records";
-import { decisionPolicySettingsId } from "../decision-policies";
+import { canonicalDecisionJson, decisionReceipt, decisionPathBandCoverage, decisionRecordForwardStatus, freezeDecision, freezePaths, inspectDecisionRecord, validateDecisionRecord, validateDecisionAmendment, validateSavedDecisionRecord, type DecisionRecord } from "../decision-records";
+import { buildDecisionPolicies, DEFAULT_POLICY_SETTINGS, decisionPolicySettingsId } from "../decision-policies";
+import { buildDecisionPaths } from "../decision-paths";
+import { withComparisonLoss } from "../decision-navigation";
 import { buildDecisionSnapshot } from "../decision-context";
 import { recordFixture, freezeTime } from "./helpers/decision-record";
 const clone = <T>(v: T): T => structuredClone(v);
@@ -104,4 +106,34 @@ test("旧endpointだけの正本は読めるがpartialを明示し欠けたstep�
 test("一覧の未同期遡及/端末作成も前向き対象外、元の任意価格/期限/条件は正本に残る", () => {
   const { input } = recordFixture(); input.origin = "retrospective"; input.thesis.acquisitionPrice = 123.456; const record: DecisionRecord = { input, receipt: null, amendments: [] };
   assert.equal(decisionRecordForwardStatus(record), "excluded"); assert.equal(JSON.parse(JSON.stringify(record)).input.thesis.acquisitionPrice, 123.456); assert.equal(input.conditions[0].metric, "deadline"); assert.deepEqual(input.conditions[1], { metric: "return-below", threshold: -10 });
+});
+
+function flatRecord(bars = 62, horizon = 1, costBps = 10) {
+  const { input, stock } = recordFixture(horizon);
+  stock.prices = stock.prices.slice(-bars).map((row) => ({ ...row, open: 100, high: 101, low: 99, close: 100, volume: 1000 }));
+  const context = input.frozen.context, snapshot = buildDecisionSnapshot(stock, context, freezeTime); if (!snapshot.ok) throw new Error(snapshot.error);
+  const comparison = withComparisonLoss(context), paths = buildDecisionPaths(snapshot, comparison), policies = buildDecisionPolicies(snapshot, comparison, { ...DEFAULT_POLICY_SETTINGS, costBps }, "return");
+  input.frozen = freezeDecision(snapshot, context, { condition: "return" }, freezePaths(paths, snapshot, "S04-path-calculation", freezeTime.toISOString(), "return"), policies, null, freezeTime.toISOString());
+  return input;
+}
+test("62営業日R1費用10bpsの21例: 最悪と平均の丸め逆転を正当な記録として受理", () => {
+  const input = flatRecord(), summary = input.frozen.policies!.summaries[0];
+  assert.equal(summary.n, 21); assert.equal(summary.worstAdversePct, -0.10000000000000009); assert.equal(summary.meanAdversePct, -0.10000000000000012);
+  assert.equal(validateDecisionRecord(input, freezeTime), true);
+  const broken = clone(input); broken.frozen.policies!.summaries[0].worstAdversePct = summary.meanAdversePct! + 0.01; assert.equal(validateDecisionRecord(broken, freezeTime), false);
+});
+test("平坦な固定系列80組の正当な費用後要約を受理し、明確な逆転は拒否", () => {
+  let count = 0;
+  for (const bars of [42, 62, 82, 102]) for (const horizon of [1, 2, 3, 6]) for (const costBps of [0, 1, 10, 20, 100]) {
+    const input = flatRecord(bars, horizon, costBps); assert.equal(validateDecisionRecord(input, freezeTime), true, `${bars}/${horizon}/${costBps}`);
+    const broken = clone(input); broken.frozen.policies!.summaries[0].worstAdversePct = broken.frozen.policies!.summaries[0].meanAdversePct! + 0.01; assert.equal(validateDecisionRecord(broken, freezeTime), false); count++;
+  }
+  assert.equal(count, 80);
+});
+test("平均/割合の区間の順序は単位を合わせ丸め誤差だけ許容、0境界と明確な逆転は拒否", () => {
+  const input = flatRecord(42, 1, 0); input.frozen.paths!.groups[0].interval.meanPct = [-0.10000000000000009, -0.10000000000000012]; input.frozen.paths!.groups[0].interval.lossFraction = [0.5000000000000001, 0.5];
+  assert.equal(validateDecisionRecord(input, freezeTime), true);
+  const mean = clone(input); mean.frozen.paths!.groups[0].interval.meanPct = [-0.09, -0.1]; assert.equal(validateDecisionRecord(mean, freezeTime), false);
+  const fraction = clone(input); fraction.frozen.paths!.groups[0].interval.lossFraction = [0.5000001, 0.5]; assert.equal(validateDecisionRecord(fraction, freezeTime), false);
+  const zero = clone(input); zero.frozen.paths!.groups[0].interval.meanPct = [1e-15, 0]; assert.equal(validateDecisionRecord(zero, freezeTime), false);
 });
