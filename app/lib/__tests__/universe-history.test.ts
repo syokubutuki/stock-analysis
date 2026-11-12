@@ -265,3 +265,28 @@ test("S10独立反例: BOM付きUTF-8の原本SHA/出力バイトと通常v1保�
     assert.deepEqual(originalHistoryBytes(await loadStoredUniverseHistory(bytes.contentId)), bom);
   } finally { if (oldDescriptor) Object.defineProperty(globalThis, "localStorage", oldDescriptor); else Reflect.deleteProperty(globalThis, "localStorage"); }
 });
+
+
+test("S10再利用gap: 基準日の対象在籍なしで別会社への再利用があれば旧会社を自己と断定しない", () => {
+  const old = historyRecord("old-target", { companyId: "A", securityId: "a0", ticker: "TARGET", to: "2026-04-01", reason: "code-change" });
+  const alias = historyRecord("current-alias", { companyId: "A", securityId: "a0", ticker: "AAA", from: "2026-04-01" });
+  const future = historyRecord("future-target", { companyId: "B", securityId: "b0", ticker: "TARGET", from: "2026-10-01", publishedAt: "2026-09-01T00:00:00Z" });
+  const others = [historyRecord("OTHER"), historyRecord("LAST")];
+  const peer = (ticker: string, terminal: number): UniStock => ({ name: ticker, prices: Array.from({ length: 6 }, (_, i) => { const close = i === 5 ? terminal : 100; return { time: `2026-08-${15 + i}`, open: close, close, high: close, low: close, volume: 50 }; }) });
+  const stocks = { AAA: peer("AAA", 90), OTHER: peer("OTHER", 101), LAST: peer("LAST", 110) };
+  for (const rows of [[old, alias, future, ...others], [...others, future, alias, old]]) {
+    const data = historyFixture(rows), selection = selectHistoryMembership(data, date);
+    assert.equal(selection.members.filter((r) => r.ticker === "TARGET").length, 0);
+    const r = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(data), selection, stocks, now);
+    assert.equal(r.targetIdentity?.state, "unidentified"); assert.equal(r.targetIdentity?.companyId, null);
+    assert.deepEqual(r.counts, { candidates: 3, selfExcluded: 0, excluded: 0, adopted: 3 });
+    assert.ok(r.observations.some((p) => p.companyId === "A" && p.ticker === "AAA"));
+    assert.equal(r.current, null); assert.equal(r.stats.percentile, null);
+    assert.ok(Math.abs(r.stats.median! - 1) < 1e-12); assert.equal(r.stats.fractionBelowThreshold, 1 / 3);
+  }
+  const singleCompany = historyFixture([old, alias, ...others]);
+  const control = buildHistoricalCrossPopulation(snapshot(), context, "return-5", -5, imported(singleCompany), selectHistoryMembership(singleCompany, date), stocks, now);
+  assert.equal(control.targetIdentity?.companyId, "A"); assert.equal(control.targetIdentity?.state, "outside");
+  assert.deepEqual(control.counts, { candidates: 3, selfExcluded: 1, excluded: 0, adopted: 2 });
+  assert.ok(Math.abs(control.stats.median! - 5.5) < 1e-12); assert.equal(control.stats.fractionBelowThreshold, 0);
+});
