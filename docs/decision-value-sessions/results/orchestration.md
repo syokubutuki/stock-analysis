@@ -24,7 +24,7 @@
 | S04 | 統合済み | gpt-6.1-sol xhigh / /root/s04 | C:/Users/hikar/.codex/worktrees/dv-s04-policies/stock-analysis / codex/dv-s04-policies | f3248f4 | 88844457aae29515edd5eb0e187e8e8d860630c4 | 377tests/lint/build・実画面、900台帳と監督28検算。c11cb53へ取込済み。R01正式独立レビュー・損失境界修正済み |
 | R01 | 統合済み | Astra xhigh / /root/r01_review | dv-review-s08（detached）、親codex/decision-value | 88844457→c11cb53 | aa2efd902960017721207d0e6f03cf656d553a8b | 独立3指摘を修正、両幅16組の最終追試合格。382tests/lint/build、S05/S10へ引き渡し |
 | S05 | 受け入れ済み | Sol xhigh / /root/s05、独立Astra xhigh / /root/s05_review | dv-s05-records / codex/dv-s05-records | b0075c7 | 13b808d242a51987b70ca8040545f939de338c37 | 初回6件と丸め拒否を修正。418テスト、lint、build成功。独立で正常80/80・単位と境界11対照・PGlite/HTTP/所有者復元・両幅を確認。S06へ引渡し |
-| S06 | 実行中 | Sol xhigh / /root/s06、独立Astra xhigh / /root/s06_review | dv-s06-evaluation / codex/dv-s06-evaluation、検証用dv-review-s01 | 13b808d242a51987b70ca8040545f939de338c37 | — | 計算・画面の初稿、固定9検査、監督の未確定キャッシュ追試成功。実装3216専有、独立28記録・25条件・36期待値を準備済み。必須チェック・実動・正式SHAの受け入れ前 |
+| S06 | 修正中・独立レビュー中 | Sol xhigh / /root/s06、独立Astra xhigh / /root/s06_review | dv-s06-evaluation / codex/dv-s06-evaluation、検証用dv-review-s01 | 13b808d242a51987b70ca8040545f939de338c37 | 候補4aaacf244e5b14ca47b77173984cb8105fea2583（初稿c33adf6） | 独立158数値一致・両幅。S03の実表示群の戻り先を修正し追試中。追加P1は端末正本とサーバー正本の競合時に端末値が前向き集計に入る問題。修正指示済み。3291独立担当専有 |
 | S07 | 受け入れ済み | 初稿Sol xhigh / /root/s07_resume、境界修正Astra xhigh / /root/s07_boundary_fix、独立Astra xhigh / /root/s07_review | C:/Users/hikar/.codex/worktrees/dv-s07-planning/stock-analysis / codex/dv-s07-planning | d37c96d→da29b88 | 792ad3d70db3299e80a388846c9e1afad775019d（初候補c5e3957、ID補正b4241eb、精度v1.1=9876fa7） | v1.2の366tests/lint/build・実動済み。独立135条件・Decimal 13,176項目・両画面幅21項目で受入れ。R02で統合 |
 | S08 | 受け入れ済み | gpt-6.1-sol xhigh / /root/s08_fix、独立gpt-6-astra xhigh / /root/s08_review | C:/Users/hikar/.codex/worktrees/dv-s08-valuation/stock-analysis / codex/dv-s08-valuation | d37c96d→da29b88 | 7af6ed1c98fa12d3369983b2bfb3f65c20dc3871（初候補416ae20、P2修正f76eace） | 初回P2・追加P3解消。361tests/lint/build、最終独立540条件・1440/390実動成功。S09/R02へ |
 | S09 | 受け入れ済み | Sol xhigh / /root/s09、独立Astra xhigh / /root/s09_review | dv-s09-fundamentals / codex/dv-s09-fundamentals | 7af6ed1 | 927e57fce3784d31cdce770f3383d5b5e4a8acd1（修正本体81a3dac） | 388テスト・最終両幅9項目。独立検証で8反例・4対照・追加7種と実216評価を照合し合格。R02で統合 |
@@ -48,7 +48,7 @@
 
 通常APIから7203.Tの2439行を取得し、2016-11-14〜2026-11-11の全2439件で取引所JPX・Asia/Tokyoの配信日付と現地09:00のraw timestampが一致した。実応答はS06専用treeのtmp-review/s06-real-7203.json。S06途中稿は全427テスト成功（PGlite/HTTP含む）。過去判断例ではC0=2910.5、R=6の終端3102、+6.5796%、前向き0。S06正式候補では同日寄り前に受理した記録のS05点検表示とS06評価、実表示したS02のcohort.idとの照合を確認する。R02ではS10の明示currentが旧S05の既定値と同じでも、未調整では別群になった。元repoのtmp-review/r02-view-compatibility.cjsで統合前に再現。r02-connect.pyに対象の正規化と回帰試験の草案あり。財務引用はS09の権限のあるCSV/JSONも端末で検証し、手元の出典は自己申告と明示する。
 
-1. S06の監督設計承認済み。実装・回帰・両幅実動の完了後、dv-review-s01を完成SHAに切り替え、独立レビューする。
+1. S06本体4aaacf2を独立treeへ設定。S03の戻り先P2と、サーバー未照合の端末予測を前向きへ採用する追加P1の修正を独立追試。最終本体と結果文書のSHAを確定して受け入れる。[独立記録](S06-review.md)
 2. R02でS06、S07、S09（S08含む）、S10を順にローカル統合し、入口・根拠・戻り導線を接続する。最終候補で必須checks、両画面幅、独立レビューを行う。
 
 ### 次工程worktreeの準備（2026-10-29の履歴、再開時に担当割当済み）
