@@ -9,6 +9,8 @@ import { buildDecisionPaths, PATH_CONDITIONS, PATHS_VERSION, type PathCondition,
 import type { StockData } from "../../lib/types";
 import DataQualityNotice from "./DataQualityNotice";
 import EvidenceSummary from "./EvidenceSummary";
+import DecisionRecordEvidence from "./DecisionRecordEvidence";
+import { freezeDecision, freezePaths } from "../../lib/decision-records";
 import DecisionPathsChart from "./DecisionPathsChart";
 import DecisionPathsDistribution from "./DecisionPathsDistribution";
 import DecisionPathsGuide from "./DecisionPathsGuide";
@@ -56,6 +58,7 @@ export default function DecisionPathsWorkspace() {
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
   const result = useMemo(() => snapshot?.ok && context ? buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct) : null, [snapshot, context, state.upperPct]);
+  const evidenceFrozen = useMemo(() => snapshot?.ok && context && result ? freezeDecision(snapshot, context, state.values, freezePaths(result, snapshot, "displayed-S03", new Date().toISOString(), state.condition), null, null) : null, [snapshot, context, result, state.values, state.condition]);
   useEffect(() => { if (context && snapshot?.ok && result) capturePaths(context, snapshot, result, state.condition); }, [context, snapshot, result, state.condition]);
   const baseline = result?.groups[0], active = result?.groups.find((group) => group.id === state.condition);
   const selected = active?.paths.find((path) => path.candidate.id === selectedId) ?? active?.paths[0];
@@ -113,7 +116,8 @@ export default function DecisionPathsWorkspace() {
         </section>
         <section className={box}><h2 className="font-bold">推定の誤差：完了例集合の95%ブロック区間</h2><p className="text-xs leading-6">終端平均と下側以下割合が対象。時系列順の完了例から連続3事例の円環移動ブロックを復元抽出し、末尾を先頭へ折返し、n件で最後のブロックを切ります。seed=20261031、500反復の2.5〜97.5%点。打切り、探索、将来モデルの不確実性は補正しません。</p><div className="grid gap-4 md:grid-cols-2">{[baseline, active].map((group) => <div className="rounded border p-3 text-xs leading-6" key={group.id}><h3 className="font-semibold">{group.label}</h3>{group.interval.reason ? <p>{group.interval.reason}</p> : <><p>終端平均の区間 {interval(group.interval.meanPct)}</p><p>下側以下割合の区間 {interval(group.interval.lossFraction, true)}</p><p>完了{group.interval.completeCount}件、floor(n/3)={group.interval.nonOverlappingBlocks}。下限30件/10ブロックを満たしても十分な独立証拠とは保証しません。</p></>}</div>)}</div></section>
         <section className={box}><h2 className="font-bold">判断年ごとの集中</h2><p className="text-xs leading-6">同じ危機・相場局面への集中に注意してください。3事例ブロックは一定の暦期間ではなく、長期依存は残ります。</p><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">群</th><th>年</th><th>採用</th><th>完了</th><th>打切り</th></tr></thead><tbody>{result.groups.flatMap((group) => group.years.map((year) => <tr key={`${group.id}-${year.year}`} className="border-t"><td className="p-2">{group.label}</td><td>{year.year}</td><td>{year.adopted}</td><td>{year.complete}</td><td>{year.censored}</td></tr>))}</tbody></table></div></section>
-        <EvidenceSummary evidence={{ method: "descriptive", statement: "時点までの特徴で選んだ過去事例の経験分布です。将来確率の較正・売買効果・前向き成績は未検証です。", modelVersion: PATHS_VERSION, settingsId: `${result.settingsId}&condition=${state.condition}`, sample: { count: active.paths.length, unit: "過去の非重複予定経路", dependence: "特徴窓・相場局面・長期依存は残る" }, comparison: `同銘柄の計算可能候補・判断終値基準・残り${result.remaining}日。無条件にも同じ重複規則。`, limitations: ["終端分布と推定区間は完了例集合のみ。打切りは別途表示し補正していません。", "分位帯は経験ばらつき、ブロック区間は推定誤差、3条件の差は比較条件の感度です。", "取得・調整・修復全体を含むpoint-in-time再現ではありません。"] }} />
+        {evidenceFrozen && <DecisionRecordEvidence frozen={evidenceFrozen} stock={data!} section="paths" />}
+      <EvidenceSummary evidence={{ method: "descriptive", statement: "時点までの特徴で選んだ過去事例の経験分布です。将来確率の較正・売買効果・前向き成績は未検証です。", modelVersion: PATHS_VERSION, settingsId: `${result.settingsId}&condition=${state.condition}`, sample: { count: active.paths.length, unit: "過去の非重複予定経路", dependence: "特徴窓・相場局面・長期依存は残る" }, comparison: `同銘柄の計算可能候補・判断終値基準・残り${result.remaining}日。無条件にも同じ重複規則。`, limitations: ["終端分布と推定区間は完了例集合のみ。打切りは別途表示し補正していません。", "分位帯は経験ばらつき、ブロック区間は推定誤差、3条件の差は比較条件の感度です。", "取得・調整・修復全体を含むpoint-in-time再現ではありません。"] }} />
       </>}
     </>}
     <DecisionPathsGuide />

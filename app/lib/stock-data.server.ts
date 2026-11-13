@@ -61,7 +61,7 @@ function logSanity(ticker: string, report: PriceSanityReport): void {
 }
 
 function cacheKey(ticker: string, range: StockRange): string {
-  return `v${PRICE_PAYLOAD_VERSION}:s${SANITIZER_VERSION}:${ticker}:${range}`;
+  return `v${PRICE_PAYLOAD_VERSION}:s${SANITIZER_VERSION}:timing1:${ticker}:${range}`;
 }
 
 function isStockCacheEntry(value: unknown): value is StockCacheEntry {
@@ -78,9 +78,11 @@ async function fetchAndRepair(ticker: string, range: StockRange): Promise<StockD
   const data = await fetchStockSource(ticker, range);
   const fixed = repairPriceGlitches(data.prices, { ticker });
   logSanity(ticker, fixed.report);
+  const deliveredLabels = new Set(fixed.prices.map((price) => price.time));
   return {
     ...data,
     prices: roundPricePayload(fixed.prices),
+    ...(data.dailyTiming ? { dailyTiming: { ...data.dailyTiming, sessions: data.dailyTiming.sessions.filter((row) => deliveredLabels.has(row.label)) } } : {}),
     dataQuality: fixed.report,
   };
 }

@@ -14,6 +14,7 @@ export interface AnalysisEvidence {
   comparison?: string;
   /** Validation design is independent of whether the performance was good. */
   performance?: { status: "unmeasured" | "favorable" | "unfavorable" | "mixed" | "inconclusive"; description: string };
+  recordLink?: { href: string; label: string };
   limitations: string[];
 }
 const PERFORMANCE_LABELS = { unmeasured: "未計測", favorable: "良好", unfavorable: "不良", mixed: "混在", inconclusive: "判断材料不足" };

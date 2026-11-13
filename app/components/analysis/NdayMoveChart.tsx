@@ -387,6 +387,7 @@ export default function NdayMoveChart({ prices, period, ticker, dataQuality }: P
       </div>
 
       {tab === "dist" && range && distribution && !distribution.error && <EvidenceSummary evidence={{
+        recordLink: { href: `/decision/records?ticker=${encodeURIComponent(ticker)}`, label: "根拠を見る：固定した判断の評価（この分布とは対象・版が異なり成績を転用しません）" },
         method: "descriptive",
         statement: "①は条件成立後に観測された終値経路の分布です。将来の売買成績の検証や前向き記録ではありません。",
         period: { start: prices[range.start].time, end: prices[range.end].time },

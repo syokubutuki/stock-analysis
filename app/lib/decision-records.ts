@@ -2,6 +2,7 @@ import { isDecisionDate, marketToday, parseDecisionContext, serializeDecisionCon
 import { PATHS_VERSION, decisionPathsSettingsId, type DecisionPathsResult, type PathGroup, type PathCondition } from "./decision-paths";
 import { policyContentId, decisionPolicySettingsId, validatePolicySettings, type DecisionPoliciesResult, type PolicyId } from "./decision-policies";
 import { POPULATION_VERSION, type PopulationResult } from "./decision-population";
+import { tokyoDailySessionTimestamp } from "./stock-daily-timing";
 import { SANITIZER_VERSION } from "./price-sanity";
 import { compareDecisionPercent } from "./decision-threshold";
 import type { StockData } from "./types";
@@ -153,12 +154,16 @@ export function inspectDecisionRecord(record: DecisionRecord, stock: StockData, 
   const predictionMissing = !frozen.paths?.groups.some((g) => g.terminal.n > 0 && g.terminal.belowFraction !== null && g.terminal.q10 !== null && g.terminal.q90 !== null);
   if (originExcluded) reasons.push("端末作成・遡及の出自により前向き実績から除外します。");
   if (predictionMissing) reasons.push("凍結された終端予測・分位帯が不足しており、前向き採点の対象にできません。");
-  if (first && serverDay && first <= serverDay) reasons.push("最初の将来足が凍結と同日以前です。寄りが既知だった可能性があり、前向き実績から除外します。");
+  const firstTimestamp = first ? tokyoDailySessionTimestamp(stock, first) : null;
+  const beforeObservedOpen = firstTimestamp !== null && record.receipt?.origin === "server-online" && record.receipt.submission === "direct" && Date.parse(record.receipt.serverFrozenAt) < firstTimestamp;
+  if (first && serverDay && first <= serverDay) reasons.push(beforeObservedOpen
+    ? "取引時刻の根拠では観測した寄りより前の受付です。S05の暫定判定は保留とし、第一予定日・欠測・確定性をS06の正式評価で確認してください。"
+    : "最初の将来足が凍結と同日以前で、寄りより前の受付を確認できません。この点検時の暫定判定は対象外です。正式評価はS06で確認してください。");
   if (valid && !fullHistoryMatches) reasons.push("凍結時の全履歴一致は未確認です。10年取得窓の先頭脱落や窓外の改訂を区別できません。基準と直近点検窓は一致し、当初の分布・予測は再計算していません。");
   if (!valid) reasons.push("凍結した点検窓（旧記録は判断前全履歴）・OHLC・出来高・終値・通貨または順序が再取得履歴と一致しません。調整変更・欠測等を要確認です。");
   if (first && serverDay && first > serverDay) reasons.push("日足の日付ラベルだけでは取引所現地日・欠測・当時の未公開を立証できないため、前向き判定は保留です。");
   const status: DecisionInspection["status"] = !valid ? "insufficient" : !observed ? "waiting" : conditions.some((c) => c.status === "triggered" && c.metric !== "deadline") ? "suspected-change" : conditions.some((c) => c.metric === "deadline" && c.status === "triggered") ? "deadline" : conditions.some((c) => c.status === "unconfirmed") ? "insufficient" : "within";
-  return { version: "decision-inspection-v1", inspectedAt: now.toISOString(), asOf: today, basisDate: last?.time ?? basis?.time ?? null, status, observations: observed, remaining, returnPct: Number.isFinite(returnPct) ? returnPct : null, volumeRatio, conditions, nextFact: record.input.thesis.nextFact, dataQuality: stock.dataQuality ?? null, forward: { status: originExcluded || predictionMissing || record.receipt?.timing.status === "excluded" || !valid || !!(first && serverDay && first <= serverDay) ? "excluded" : "pending", firstFutureDate: first, reasons } };
+  return { version: "decision-inspection-v1", inspectedAt: now.toISOString(), asOf: today, basisDate: last?.time ?? basis?.time ?? null, status, observations: observed, remaining, returnPct: Number.isFinite(returnPct) ? returnPct : null, volumeRatio, conditions, nextFact: record.input.thesis.nextFact, dataQuality: stock.dataQuality ?? null, forward: { status: originExcluded || predictionMissing || record.receipt?.timing.status === "excluded" || !valid || !!(first && serverDay && first <= serverDay && !beforeObservedOpen) ? "excluded" : "pending", firstFutureDate: first, reasons } };
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validRecordId(value: unknown): value is string { return typeof value === "string" && uuid.test(value); }

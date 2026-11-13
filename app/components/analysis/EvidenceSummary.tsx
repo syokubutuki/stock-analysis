@@ -12,6 +12,7 @@ export default function EvidenceSummary({ evidence }: { evidence: AnalysisEviden
           </div>
         ))}
       </dl>
+      {evidence.recordLink && <p className="mt-2"><a className="text-blue-700 underline" href={evidence.recordLink.href}>{evidence.recordLink.label}</a></p>}
       {evidence.limitations.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-4">{evidence.limitations.map((limit) => <li key={limit}>{limit}</li>)}</ul>}
     </aside>
   );

@@ -12,6 +12,7 @@ import { DirectionGlyph, directionClass } from "./DirectionValue";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PricePoint } from "../../lib/types";
 import AnalysisGuide from "./AnalysisGuide";
+import EvidenceSummary from "./EvidenceSummary";
 import AccessibleCanvas from "./AccessibleCanvas";
 import { Horizon, HORIZONS, HORIZON_CONFIG } from "../../lib/signal-digest";
 import {
@@ -607,6 +608,7 @@ export default function AsOfScorecardChart({ prices, ticker }: Props) {
         </>
       )}
 
+      <EvidenceSummary evidence={{ method: "time-separated-validation", statement: "現在の修正済み履歴を時点で切り分けるas-of再現です。実際の事前凍結後に観測した成績とは区別します。", modelVersion: "asof-replay", performance: { status: "unmeasured", description: "保存した判断の前向き成績は別台帳で確認します。" }, recordLink: { href: `/decision/records?ticker=${encodeURIComponent(ticker)}`, label: "根拠を見る：固定した判断の評価（別モデルの成績は転用しません）" }, limitations: ["このパネルの上昇確率と判断記録の損失閾値以下確率は、対象事象・期間・版が異なります。"] }} />
       <AnalysisGuide title="as-of スコアカードの詳細理論">
         <p className="font-medium text-gray-700">1. なぜ「当たった回数」では採点にならないか</p>
         <p>

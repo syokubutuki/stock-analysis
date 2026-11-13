@@ -11,6 +11,7 @@ import { buildDecisionPolicies, DEFAULT_POLICY_SETTINGS, POLICY_LABELS, POLICIES
 import type { StockData } from "../../lib/types";
 import DataQualityNotice from "./DataQualityNotice";
 import EvidenceSummary from "./EvidenceSummary";
+import DecisionRecordEvidence from "./DecisionRecordEvidence";
 import DecisionPoliciesChart from "./DecisionPoliciesChart";
 import DecisionPoliciesGuide from "./DecisionPoliciesGuide";
 
@@ -48,6 +49,7 @@ export default function DecisionPoliciesWorkspace() {
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
   const result = useMemo(() => snapshot?.ok && context ? buildDecisionPolicies(snapshot, withComparisonLoss(context), state.settings, state.condition, state.upperPct) : null, [snapshot, context, state.settings, state.condition, state.upperPct]);
+  const evidenceFrozen = useMemo(() => snapshot?.ok && context && result ? freezeDecision(snapshot, context, state.values, displayedPaths(context, snapshot, buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct), state.condition), result, displayedPopulation()) : null, [snapshot, context, result, state.values, state.upperPct, state.condition]);
   const selected = result?.cases.find((item) => item.id === selectedId) ?? result?.cases[0];
   const set = (name: string, value: string) => setValues((old) => ({ ...old, [name]: value }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -108,6 +110,7 @@ export default function DecisionPoliciesWorkspace() {
       </section>}
       <details className={box}><summary className="cursor-pointer text-sm font-semibold">設定・母集団・入力の識別（後続記録用）</summary><p className="text-xs leading-6">版 {result.modelVersion} / {result.pathsVersion}。母集団ID {result.populationId}、入力ID {result.inputId}。入力IDは時点内の価格・OHLC・出来高・通貨・版を含む内容ラベルで、真正性や当時配信値の保証ではありません。結果はcontext/設定/群/基準/個別価格・取引・集計を保持します。ここから判断の記録画面へ進むと、この結果を凍結できます。</p><p className="break-all text-xs leading-6">{result.settingsId}</p></details>
       <section className={box}><h2 className="font-bold">この比較を判断として残す</h2><p className="text-sm leading-7">選んだ方針・見送り、理由、棄却条件を入力し、この場で表示した設定と数値を凍結します。元の損失閾値と比較仮定は別に保存します。</p><button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white" onClick={recordDecision}>同じ設定・表示値で判断を記録する</button></section>
+      {evidenceFrozen && <DecisionRecordEvidence frozen={evidenceFrozen} stock={data!} section="compare" />}
       <EvidenceSummary evidence={{ method: "model-assumption", statement: "同じ過去経路に事前指定の方針を当てる反実仮想モデルです。実現損益・現実の執行実績・因果効果ではありません。", modelVersion: POLICIES_VERSION, settingsId: result.settingsId, sample: { count: result.counts.executable, unit: "共通執行計算可能な過去経路", dependence: "S03の予定非重複後も特徴窓・危機集中・長期依存が残る" }, comparison: `同銘柄・選択群${state.condition}・残り${result.remaining ?? "不明"}日・同資本。保有継続との差。`, performance: { status: "unmeasured", description: "将来の投資効果・時系列分離/前向き成績は未計測" }, limitations: ["共通の完了・終端執行可能集合に限る経験統計。除外・打切りの偏りは未補正。", "日中の順序・実際の流動性・寄り引けの執行を保証しない。税・現金金利0。", "縮小による露出の低下は予測力の改善ではない。取得・調整・修復全体の時点再現は未保証。"] }} />
     </>}
     <DecisionPoliciesGuide />
