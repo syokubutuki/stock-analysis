@@ -270,11 +270,27 @@ export function evaluationEvidence(cohort: EvaluationCohort): AnalysisEvidence {
   return { method: cohort.prospectiveN ? "forward-record" : "descriptive", statement: "固定した判断の評価を実施した事実です。成績の良し悪しや投資効果の立証とは別です。", period: cohort.period, modelVersion: EVALUATION_VERSION, sample: { count: cohort.prospectiveN, unit: "件の時点確認済み・非重複の完了予測", dependence: "同じ銘柄・相場局面の依存は残る" }, comparison: "同時凍結した無条件確率／同じ経路の指定代替方針", performance: { status: cohort.prospectiveN ? "inconclusive" : "unmeasured", description: cohort.prospectiveN ? "記述集計のみ。有意性・因果効果・独立した証拠数を推定していません。" : "前向き0件・観測待ち。遡及・端末・時点未確認を混ぜません。" }, limitations: ["少数・細分化は不足のまま保持し、他の版・設定・期間の成績を転用しません。", "全方針は仮想資本の試算。実約定・実現損益ではありません。"] };
 }
 export function decisionRecordReturnHref(record: DecisionRecord, section: "population" | "paths" | "compare" = "compare"): string {
-  const f = record.input.frozen, params = serializeDecisionContext(f.context), view = f.population.status === "observed" ? f.population.display.view : f.population.view;
+  const f = record.input.frozen;
+  const params = serializeDecisionContext(f.context);
+  const view = f.population.status === "observed" ? f.population.display.view : f.population.view;
   for (const [key, value] of Object.entries(view)) params.set(key, value);
-  if (f.paths) params.set("upperPct", String(f.paths.upperThresholdPct));
-  const p = f.policies; if (p) for (const [key, value] of Object.entries({ condition: p.condition, capital: p.settings.initialCapital, costBps: p.settings.costBps, rule: p.settings.reentryRule, triggerPct: p.settings.reentryThresholdPct, deadline: p.settings.signalDeadline, allocationPct: p.settings.reentryFraction * 100 })) params.set(key, String(value));
-  else if (f.paths?.s03Display) params.set("condition", f.paths.s03Display.selectedGroupId);
+  if (section !== "population" && f.paths) params.set("upperPct", String(f.paths.upperThresholdPct));
+  if (section === "paths") {
+    // This is the actual S03 display, which can differ from the later S04 choice.
+    if (f.paths?.s03Display) params.set("condition", f.paths.s03Display.selectedGroupId);
+  } else if (section === "compare" && f.policies) {
+    const policy = f.policies;
+    const settings = {
+      condition: policy.condition,
+      capital: policy.settings.initialCapital,
+      costBps: policy.settings.costBps,
+      rule: policy.settings.reentryRule,
+      triggerPct: policy.settings.reentryThresholdPct,
+      deadline: policy.settings.signalDeadline,
+      allocationPct: policy.settings.reentryFraction * 100,
+    };
+    for (const [key, value] of Object.entries(settings)) params.set(key, String(value));
+  }
   return `/decision/${section}?${params}`;
 }
 
@@ -283,7 +299,14 @@ export function decisionEvidenceScope(f: DecisionFrozen, section: "population" |
   const view = f.population.status === "observed" ? f.population.display.view : f.population.view;
   const common = { ticker: f.context.ticker, market: f.context.market, history: f.context.historicalRange, H: f.context.horizon, k: f.basis.elapsed, R: f.basis.remaining, currency: f.basis.currency, sanitizer: f.sanitizerVersion, comparisonLoss: section === "population" ? f.context.lossThreshold ?? null : f.comparisonLoss, view };
   if (section === "population") return f.population.status === "observed" ? canonicalDecisionJson({ common, section, model: f.population.display.version, cohort: f.population.display.result.cohort.id, indicator: f.population.display.result.indicator, threshold: f.population.display.result.threshold }) : null;
-  const p = f.paths, target = p ? { ...p.target, basisDate: undefined, basisClose: undefined } : null;
+  const p = f.paths;
+  if (section === "paths") {
+    const display = p?.s03Display;
+    // A displayed but unstored group cannot lend another group's score to S03.
+    if (!p || !display || !display.matchingGroupIds.includes(display.selectedGroupId)
+      || !p.groups.some((group) => group.id === display.selectedGroupId)) return null;
+  }
+  const target = p ? { ...p.target, basisDate: undefined, basisClose: undefined } : null;
   const paths = p ? { model: p.version, target, upper: p.upperThresholdPct, groups: p.groups.map((g) => g.id) } : null;
   return canonicalDecisionJson({ common, section, paths, policy: section === "compare" && f.policies ? { model: f.policies.modelVersion, settings: f.policies.settings, condition: f.policies.condition, price: f.policies.basis.price, cost: f.policies.basis.cost } : null });
 }

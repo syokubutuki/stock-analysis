@@ -137,3 +137,27 @@ test("S06 S05点検は根拠付き同日寄り前を暫定保留に留め、旧�
   const afterOpen = structuredClone(record); afterOpen.receipt = decisionReceipt(afterOpen.input, "direct", new Date("2026-06-08T03:00:00Z")); assert.equal(inspectDecisionRecord(afterOpen, stock, now).forward.status, "excluded");
   const retro = structuredClone(record); retro.input.origin = "retrospective"; retro.receipt = decisionReceipt(retro.input, "direct", freeze); assert.equal(inspectDecisionRecord(retro, stock, now).forward.status, "excluded");
 });
+
+test("S06 独立P2: S03 joint実表示→S04 returnの正規記録は戻り条件と保存予測を分ける", async () => {
+  const { validateDecisionRecord } = await import("../decision-records");
+  const { input } = recordFixture();
+  const paths = input.frozen.paths!;
+  paths.source = "S04-path-calculation";
+  paths.s03Display = { selectedGroupId: "joint", displayedGroupIds: ["unconditional", "joint"], matchingGroupIds: ["unconditional"], observedAt: paths.observedAt };
+  assert.equal(validateDecisionRecord(input, new Date("2026-06-08T03:00:00.000Z")), true);
+  const record: DecisionRecord = { input, receipt: null, amendments: [] };
+  const before = canonicalDecisionJson(record);
+  const s03 = new URL(decisionRecordReturnHref(record, "paths"), "http://localhost");
+  const s04 = new URL(decisionRecordReturnHref(record, "compare"), "http://localhost");
+  assert.equal(s03.searchParams.get("condition"), "joint");
+  assert.equal(s04.searchParams.get("condition"), "return");
+  assert.equal(decisionEvidenceScope(input.frozen, "paths"), null);
+  assert.notEqual(decisionEvidenceScope(input.frozen, "compare"), null);
+  assert.deepEqual(evaluateDecisionRecord(record, null).forecasts.map((forecast) => forecast.groupId), ["unconditional", "return"]);
+  assert.equal(canonicalDecisionJson(record), before);
+  paths.s03Display = null;
+  assert.equal(new URL(decisionRecordReturnHref(record, "paths"), "http://localhost").searchParams.has("condition"), false);
+  assert.equal(decisionEvidenceScope(input.frozen, "paths"), null);
+  paths.s03Display = { selectedGroupId: "return", displayedGroupIds: ["unconditional", "return"], matchingGroupIds: ["unconditional", "return"], observedAt: paths.observedAt };
+  assert.notEqual(decisionEvidenceScope(input.frozen, "paths"), null);
+});

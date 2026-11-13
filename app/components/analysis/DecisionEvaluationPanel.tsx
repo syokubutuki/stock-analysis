@@ -99,6 +99,7 @@ function RecordEvaluation({ record: r, value: e }: { record: DecisionRecord; val
       {forecast.reasons.map((reason) => <p key={reason}>{reason}</p>)}
     </article>)}
 
+    {f.paths?.s03Display && !f.paths.groups.some((group) => group.id === f.paths!.s03Display!.selectedGroupId) && <p className="text-sm text-amber-900">S03で実表示した条件群の予測本体は保存されていません。経路画面には当時の条件で戻れますが、戻り先の再計算値を凍結予測として表示・採点しません。</p>}
     <h3 className="font-semibold">同じ将来経路での仮想方針（{e.policies.version ?? "未保存"}）</h3>
     {e.policies.reason && <p className="text-sm">{e.policies.reason}</p>}
     {!!e.policies.runs.length && <>
@@ -128,7 +129,7 @@ function RecordEvaluation({ record: r, value: e }: { record: DecisionRecord; val
 
     <div className="flex flex-wrap gap-4 text-sm text-blue-700 underline">
       <Link href={decisionRecordReturnHref(r, "population")}>元の母集団設定へ</Link>
-      <Link href={decisionRecordReturnHref(r, "paths")}>元の経路設定へ</Link>
+      <Link href={decisionRecordReturnHref(r, "paths")}>{f.paths?.s03Display ? "元の経路設定へ" : "経路を新たに計算する（S03実表示なし）"}</Link>
       <Link href={decisionRecordReturnHref(r)}>元の方針設定へ</Link>
       <Link href={`/decision/theses?id=${r.input.id}`}>不変原本と追記へ</Link>
     </div>

@@ -58,7 +58,13 @@ export default function DecisionPathsWorkspace() {
   const data = target?.key === key ? target.data : undefined, error = target?.key === key ? target.error : undefined;
   const snapshot = useMemo(() => data && context ? buildDecisionSnapshot(data, context) : null, [data, context]);
   const result = useMemo(() => snapshot?.ok && context ? buildDecisionPaths(snapshot, withComparisonLoss(context), state.upperPct) : null, [snapshot, context, state.upperPct]);
-  const evidenceFrozen = useMemo(() => snapshot?.ok && context && result ? freezeDecision(snapshot, context, state.values, freezePaths(result, snapshot, "displayed-S03", new Date().toISOString(), state.condition), null, null) : null, [snapshot, context, result, state.values, state.condition]);
+  const evidenceFrozen = useMemo(() => {
+    if (!snapshot?.ok || !context || !result) return null;
+    const paths = freezePaths(result, snapshot, "displayed-S03", new Date().toISOString(), state.condition);
+    const groupIds = paths.groups.map((group) => group.id);
+    paths.s03Display = { selectedGroupId: state.condition, displayedGroupIds: groupIds, matchingGroupIds: groupIds, observedAt: paths.observedAt };
+    return freezeDecision(snapshot, context, state.values, paths, null, null);
+  }, [snapshot, context, result, state.values, state.condition]);
   useEffect(() => { if (context && snapshot?.ok && result) capturePaths(context, snapshot, result, state.condition); }, [context, snapshot, result, state.condition]);
   const baseline = result?.groups[0], active = result?.groups.find((group) => group.id === state.condition);
   const selected = active?.paths.find((path) => path.candidate.id === selectedId) ?? active?.paths[0];
