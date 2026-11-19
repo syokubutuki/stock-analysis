@@ -19,7 +19,7 @@ export interface ForecastEvaluation {
   bandCoverage: string; displayed: boolean; reasons: string[];
 }
 export interface DecisionEvaluation {
-  recordId: string; ticker: string; basisDate: string; plannedEnd: string | null; terminalDate: string | null;
+  serverConfirmed: boolean; recordId: string; ticker: string; basisDate: string; plannedEnd: string | null; terminalDate: string | null;
   remaining: number | null; observed: number; state: EvaluationState; reasons: string[];
   origin: EvaluationOrigin; timingReasons: string[]; firstFutureDate: string | null;
   returnPct: number | null; forecasts: ForecastEvaluation[];
@@ -73,9 +73,9 @@ function timing(record: DecisionRecord, stock: StockData | null, dates: string[]
   if (!future.length) timingReasons.push("最初の将来観測を待っています。");
   return { origin: timingReasons.length ? "unverified" : "prospective", timingReasons: timingReasons.length ? timingReasons : ["直接のサーバー凍結が第一予定取引時刻より前。必要期間の東証暦とraw timestamp・基準窓が一致（実約定の証明ではありません）。"] };
 }
-export function evaluateDecisionRecord(record: DecisionRecord, stock: StockData | null, now = new Date(), sourceError?: string): DecisionEvaluation {
+export function evaluateDecisionRecord(record: DecisionRecord, stock: StockData | null, now = new Date(), sourceError?: string, verification: { serverConfirmed?: boolean } = {}): DecisionEvaluation {
   const f = record.input.frozen, R = f.basis.remaining, dates = plannedEvaluationDates(record), reasons: string[] = [];
-  const result: DecisionEvaluation = { recordId: record.input.id, ticker: f.context.ticker, basisDate: f.basis.lastCompleteDate, plannedEnd: dates?.at(-1) ?? null, terminalDate: null, remaining: R, observed: 0, state: "waiting", reasons, origin: "unverified", timingReasons: [], firstFutureDate: null, returnPct: null, forecasts: [], policies: { version: f.policies?.modelVersion ?? null, reason: null, runs: [], comparisons: [] }, dataQuality: stock?.dataQuality ?? null };
+  const result: DecisionEvaluation = { serverConfirmed: verification.serverConfirmed === true, recordId: record.input.id, ticker: f.context.ticker, basisDate: f.basis.lastCompleteDate, plannedEnd: dates?.at(-1) ?? null, terminalDate: null, remaining: R, observed: 0, state: "waiting", reasons, origin: "unverified", timingReasons: [], firstFutureDate: null, returnPct: null, forecasts: [], policies: { version: f.policies?.modelVersion ?? null, reason: null, runs: [], comparisons: [] }, dataQuality: stock?.dataQuality ?? null };
   const today = marketToday(f.context.market, now);
   const retrievedDay = stock?.dailyTiming && Number.isFinite(Date.parse(stock.dailyTiming.retrievedAt)) ? marketToday(f.context.market, new Date(stock.dailyTiming.retrievedAt)) : null;
   const confirmedBefore = retrievedDay && retrievedDay < today ? retrievedDay : today;
@@ -93,6 +93,10 @@ export function evaluateDecisionRecord(record: DecisionRecord, stock: StockData 
   }
   result.state = reasons.length ? "unavailable" : !observed.length ? "waiting" : observed.length < R! ? "partial" : "complete";
   Object.assign(result, timing(record, stock, dates, observed, result.state, now));
+  if (!result.serverConfirmed) {
+    if (result.origin === "prospective") result.origin = "unverified";
+    result.timingReasons.push("この所有者の現在のサーバー応答と保存時の判断内容・受付記録の一致を確認できません。非公式な端末の検算として扱い、前向き実績には数えません。");
+  }
   if (retrievedDay && retrievedDay < today && result.state !== "complete") result.timingReasons.push("取得した市場当日の日足は未確定として除外しています。キャッシュの取得日が古いため、新しい取得が必要です。");
   if (!dates) reasons.push("取引所の完全な予定日カレンダーがなく欠測・期間重複の完全性は未確認です。");
   if (result.state === "complete") {
@@ -136,6 +140,7 @@ export function decisionEvaluationSpec(record: DecisionRecord): string {
     choice: record.input.choice, rejected: [...record.input.rejected].sort() });
 }
 export interface EvaluationCohort {
+  serverConfirmed: boolean;
   origin: EvaluationOrigin; policyComparisons: { chosen: PolicyId; alternative: PolicyId; n: number; meanDifferencePctPoints: number | null }[];
   policyMetrics: { id: PolicyId; n: number; meanFees: number | null; lossFraction: number | null }[];
   id: string; spec: string; period: { start: string; end: string }; records: string[]; stateCounts: Record<EvaluationState, number>;
@@ -151,10 +156,13 @@ export function aggregateDecisionEvaluations(records: DecisionRecord[], evaluati
     const spec = decisionEvaluationSpec(record);
     const year = record.input.frozen.context.asOf.slice(0, 4);
     const origin = byId.get(record.input.id)?.origin ?? "unverified";
-    const key = `${spec}|freeze-year:${year}|origin:${origin}`;
+    const confirmed = byId.get(record.input.id)?.serverConfirmed === true;
+    const key = `${spec}|freeze-year:${year}|origin:${origin}|server-confirmed:${confirmed}`;
     buckets.set(key, [...(buckets.get(key) ?? []), record]);
   }
 
+  const recordCounts = new Map<string, number>();
+  for (const record of records) recordCounts.set(record.input.id, (recordCounts.get(record.input.id) ?? 0) + 1);
   const ordered = [...records].sort((a, b) =>
     a.input.frozen.basis.lastCompleteDate.localeCompare(b.input.frozen.basis.lastCompleteDate)
     || (a.receipt?.serverFrozenAt ?? a.input.clientCreatedAt).localeCompare(b.receipt?.serverFrozenAt ?? b.input.clientCreatedAt)
@@ -165,10 +173,15 @@ export function aggregateDecisionEvaluations(records: DecisionRecord[], evaluati
   const unknown = new Set<string>();
   // Keep selection continuous across reporting years; a reporting boundary cannot make overlap independent.
   for (const record of ordered) {
+    if (recordCounts.get(record.input.id)! > 1) {
+      excluded.set(record.input.id, "同一記録IDの入力が複数あるため、どの内容も独立した評価件数へ採用しません。");
+      continue;
+    }
     const dates = plannedEvaluationDates(record);
     const start = record.input.frozen.basis.lastCompleteDate;
     const origin = byId.get(record.input.id)?.origin ?? "unverified";
-    const rule = `${decisionEvaluationSpec(record)}|origin:${origin}`;
+    const confirmed = byId.get(record.input.id)?.serverConfirmed === true;
+    const rule = `${decisionEvaluationSpec(record)}|origin:${origin}|server-confirmed:${confirmed}`;
     const previous = admissions.get(rule);
     if (!dates) {
       unknown.add(record.input.id);
@@ -244,6 +257,7 @@ export function aggregateDecisionEvaluations(records: DecisionRecord[], evaluati
     });
     const dates = items.map((record) => record.input.frozen.context.asOf).sort();
     return {
+      serverConfirmed: all[0]?.serverConfirmed === true,
       origin: all[0]?.origin ?? "unverified",
       policyMetrics,
       policyComparisons,
@@ -267,7 +281,7 @@ export function aggregateDecisionEvaluations(records: DecisionRecord[], evaluati
   });
 }
 export function evaluationEvidence(cohort: EvaluationCohort): AnalysisEvidence {
-  return { method: cohort.prospectiveN ? "forward-record" : "descriptive", statement: "固定した判断の評価を実施した事実です。成績の良し悪しや投資効果の立証とは別です。", period: cohort.period, modelVersion: EVALUATION_VERSION, sample: { count: cohort.prospectiveN, unit: "件の時点確認済み・非重複の完了予測", dependence: "同じ銘柄・相場局面の依存は残る" }, comparison: "同時凍結した無条件確率／同じ経路の指定代替方針", performance: { status: cohort.prospectiveN ? "inconclusive" : "unmeasured", description: cohort.prospectiveN ? "記述集計のみ。有意性・因果効果・独立した証拠数を推定していません。" : "前向き0件・観測待ち。遡及・端末・時点未確認を混ぜません。" }, limitations: ["少数・細分化は不足のまま保持し、他の版・設定・期間の成績を転用しません。", "全方針は仮想資本の試算。実約定・実現損益ではありません。"] };
+  return { method: cohort.prospectiveN ? "forward-record" : "descriptive", statement: cohort.serverConfirmed ? "現在のサーバー正本と一致する固定した判断の評価です。成績の良し悪しや投資効果の立証とは別です。" : "正本照合が未確認の非公式な端末検算です。公式の前向き実績・根拠として扱いません。", period: cohort.period, modelVersion: EVALUATION_VERSION, sample: { count: cohort.prospectiveN, unit: "件の時点確認済み・非重複の完了予測", dependence: "同じ銘柄・相場局面の依存は残る" }, comparison: "同時凍結した無条件確率／同じ経路の指定代替方針", performance: { status: cohort.prospectiveN ? "inconclusive" : "unmeasured", description: cohort.prospectiveN ? "記述集計のみ。有意性・因果効果・独立した証拠数を推定していません。" : "前向き0件・観測待ち。遡及・端末・時点未確認を混ぜません。" }, limitations: ["少数・細分化は不足のまま保持し、他の版・設定・期間の成績を転用しません。", "全方針は仮想資本の試算。実約定・実現損益ではありません。"] };
 }
 export function decisionRecordReturnHref(record: DecisionRecord, section: "population" | "paths" | "compare" = "compare"): string {
   const f = record.input.frozen;

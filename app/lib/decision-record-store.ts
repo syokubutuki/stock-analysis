@@ -1,5 +1,5 @@
 import { canonicalDecisionJson, decisionOwnerScope, validRecordId, validateDecisionAmendment, validateDecisionRecord, validateSavedDecisionRecord, type DecisionAmendmentInput, type DecisionRecord, type DecisionRecordInput } from "./decision-records";
-export interface DecisionStoreState { records: DecisionRecord[]; ownerId: string | null; source: "server" | "local"; pending: number; reason: string | null }
+export interface DecisionStoreState { records: DecisionRecord[]; ownerId: string | null; source: "server" | "local"; pending: number; reason: string | null; confirmedRecordIds?: string[] }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void }
 interface Bucket { records: DecisionRecord[]; creates: string[]; amendments: { recordId: string; id: string }[] }
 const ACTIVE = "decision-records:active-owner:v1", EPOCH = "decision-records:owner-epoch:v1", PREFIX = "decision-records:bucket:v1:";
@@ -20,7 +20,7 @@ async function lock<T>(storage: StorageLike, name: string, action: () => T): Pro
 export class DecisionOwnerChangedError extends Error { constructor() { super("所有者が変わったため、前の応答を破棄しました。記録を再読み込みしてください。"); } }
 export class DecisionStoreConflictError extends Error {}
 export function createDecisionRecordStore(options: { fetch: typeof fetch; storage: StorageLike }) {
-  let generation = 0;
+  let generation = 0, loadSequence = 0;
   const storage = options.storage, marker = () => storage.getItem(EPOCH) ?? "initial";
   function guard(g: number, epoch: string, owner?: string) { if (g !== generation || epoch !== marker() || owner && storage.getItem(ACTIVE) !== owner) throw new DecisionOwnerChangedError(); }
   function bucket(owner: string): Bucket {
@@ -29,7 +29,24 @@ export function createDecisionRecordStore(options: { fetch: typeof fetch; storag
     if (!value || !Array.isArray(value.records) || !value.records.every((r) => validateSavedDecisionRecord(r)) || !Array.isArray(value.creates) || !value.creates.every((id) => validRecordId(id) && value.records.some((r) => r.input.id === id)) || !Array.isArray(value.amendments) || !value.amendments.every((a) => validRecordId(a.id) && value.records.some((r) => r.input.id === a.recordId && r.amendments.some((b) => b.id === a.id)))) throw new Error("端末退避の形式が不正です。元データを保護し、自動同期を止めました。");
     return value;
   }
-  function state(owner: string, source: "server" | "local", reason: string | null): DecisionStoreState { const v = bucket(owner); return { ownerId: validRecordId(owner) ? owner : null, records: v.records, source, reason, pending: v.creates.length + v.amendments.length }; }
+  function recordIdCounts(records: readonly DecisionRecord[]) {
+    const counts = new Map<string, number>();
+    for (const record of records) counts.set(record.input.id, (counts.get(record.input.id) ?? 0) + 1);
+    return counts;
+  }
+  function state(owner: string, source: "server" | "local", reason: string | null, currentResponse: readonly DecisionRecord[] = []): DecisionStoreState {
+    const value = bucket(owner);
+    // Ephemeral proof from this GET, never persisted or inherited from an earlier load/ACK.
+    const localCounts = recordIdCounts(value.records), serverCounts = recordIdCounts(currentResponse);
+    const localById = new Map(value.records.map((record) => [record.input.id, record]));
+    const confirmedRecordIds = currentResponse.filter((server) => {
+      const local = localById.get(server.input.id);
+      return localCounts.get(server.input.id) === 1 && serverCounts.get(server.input.id) === 1 && local
+        && canonicalDecisionJson(local.input) === canonicalDecisionJson(server.input)
+        && canonicalDecisionJson(local.receipt) === canonicalDecisionJson(server.receipt);
+    }).map((record) => record.input.id);
+    return { ownerId: validRecordId(owner) ? owner : null, records: value.records, source, reason, pending: value.creates.length + value.amendments.length, confirmedRecordIds };
+  }
   async function ownerScope() {
     const g = generation, epoch = marker();
     try {
@@ -41,7 +58,7 @@ export function createDecisionRecordStore(options: { fetch: typeof fetch; storag
   }
   type Scope = Awaited<ReturnType<typeof ownerScope>>;
   function check(scope: Scope) { guard(scope.g, scope.epoch, scope.verified ? scope.owner : undefined); }
-  function scopedState(scope: Scope, source: "server" | "local", reason: string | null) { check(scope); return state(scope.owner, source, reason); }
+  function scopedState(scope: Scope, source: "server" | "local", reason: string | null, currentResponse: readonly DecisionRecord[] = []) { check(scope); return state(scope.owner, source, reason, currentResponse); }
   async function mutate(scope: Scope, action: (value: Bucket) => void) {
     return lock(storage, PREFIX + scope.owner, () => { check(scope); const value = bucket(scope.owner); action(value); try { storage.setItem(PREFIX + scope.owner, JSON.stringify(value)); } catch { throw new Error("端末の保存容量・保存設定により退避できませんでした。保存完了とは扱いません。既存記録を保護して停止しました。"); } });
   }
@@ -58,6 +75,7 @@ export function createDecisionRecordStore(options: { fetch: typeof fetch; storag
     return data;
   }
   function merge(value: Bucket, record: DecisionRecord) {
+    if (value.records.filter((entry) => entry.input.id === record.input.id).length > 1) throw new DecisionStoreConflictError("同じIDの端末記録が複数あります。自動上書き・統合しません。");
     const previous = value.records.find((r) => r.input.id === record.input.id);
     if (previous && canonicalDecisionJson(previous.input) !== canonicalDecisionJson(record.input)) throw new DecisionStoreConflictError("同じIDの凍結内容が端末とサーバーで異なります。自動上書きしません。");
     if (previous?.receipt && record.receipt && canonicalDecisionJson(previous.receipt) !== canonicalDecisionJson(record.receipt)) throw new DecisionStoreConflictError("同じ記録IDの受付内容が一致しません。保存済みの確認を上書きしません。");
@@ -101,10 +119,33 @@ export function createDecisionRecordStore(options: { fetch: typeof fetch; storag
       return state(key, "local", "復元した所有者の記録を再読み込みしてください。別所有者の端末退避は送信しません。");
     },
     async load(): Promise<DecisionStoreState> {
+      const sequence = ++loadSequence;
       const scope = await ownerScope();
       if (!scope.verified) return scopedState(scope, "local", "オフラインです。最後に確認した所有者の退避のみ表示します。未割当の退避は後から自動送信しません。");
-      try { await recover(scope); const response = await call(scope); await mutate(scope, (v) => { for (const r of response.records ?? []) merge(v, r); }); return scopedState(scope, "server", null); }
-      catch (error) { if (error instanceof DecisionOwnerChangedError) throw error; check(scope); return scopedState(scope, "local", reason(error)); }
+      try {
+        await recover(scope);
+        const response = await call(scope), incoming = response.records ?? [];
+        const conflicts = new Set<string>();
+        await mutate(scope, (value) => {
+          const localCounts = recordIdCounts(value.records), serverCounts = recordIdCounts(incoming);
+          for (const record of incoming) {
+            if (localCounts.get(record.input.id)! > 1 || serverCounts.get(record.input.id)! > 1) {
+              conflicts.add("同じIDの記録が端末またはサーバー応答に複数あります。そのIDは保護し正本一致を未確認とします。");
+              continue;
+            }
+            try { merge(value, record); }
+            catch (error) {
+              if (!(error instanceof DecisionStoreConflictError)) throw error;
+              conflicts.add(error.message);
+            }
+          }
+        });
+        return scopedState(scope, conflicts.size ? "local" : "server", conflicts.size ? [...conflicts].join(" ") : null, sequence === loadSequence ? incoming : []);
+      } catch (error) {
+        if (error instanceof DecisionOwnerChangedError) throw error;
+        check(scope);
+        return scopedState(scope, "local", reason(error));
+      }
     },
     async create(input: DecisionRecordInput): Promise<DecisionStoreState> {
       if (!validateDecisionRecord(input)) throw new Error("記録の形式が不正です。"); const scope = await ownerScope();

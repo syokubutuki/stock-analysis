@@ -12,7 +12,7 @@ import EvidenceSummary from "./EvidenceSummary";
 import DataQualityNotice from "./DataQualityNotice";
 const box = "space-y-3 rounded-xl border border-slate-200 bg-white p-4", button = "rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
 const states = { waiting: "観測待ち", partial: "部分観測", complete: "評価完了", unavailable: "欠測・不足で評価不可" };
-const origins = { prospective: "時点確認済みの前向き", retrospective: "過去as-of・遡及", local: "端末由来・後日同期・未受付", unverified: "取引時点未確認" };
+const origins = { prospective: "時点確認済みの前向き", retrospective: "過去as-of・遡及", local: "端末由来・後日同期・未受付", unverified: "時点・正本の確認不足" };
 const fmt = (v: number | null, suffix = "") => v === null ? "未確認" : `${v.toFixed(4)}${suffix}`;
 export default function DecisionEvaluationPanel() {
   const [store] = useState(() => createDecisionRecordStore({ fetch: (...args) => fetch(...args), storage: window.localStorage }));
@@ -30,7 +30,7 @@ export default function DecisionEvaluationPanel() {
     window.addEventListener("storage", changed); return () => { live = false; abort.current?.abort(); store.invalidateOwner(); window.removeEventListener("storage", changed); };
   }, [store]);
   const records = useMemo(() => state?.records.filter((r) => !ticker || r.input.frozen.context.ticker === ticker) ?? [], [state, ticker]);
-  const displayed = useMemo(() => records.map((r) => evaluations.find((e) => e.recordId === r.input.id) ?? evaluateDecisionRecord(r, null)), [records, evaluations]);
+  const displayed = useMemo(() => records.map((r) => evaluations.find((e) => e.recordId === r.input.id) ?? evaluateDecisionRecord(r, null, new Date(), undefined, { serverConfirmed: state?.confirmedRecordIds?.includes(r.input.id) === true })), [records, evaluations, state?.confirmedRecordIds]);
   const cohorts = useMemo(() => aggregateDecisionEvaluations(records, displayed), [records, displayed]);
   const selected = records.find((r) => r.input.id === selectedId) ?? records[0], selectedEvaluation = displayed.find((e) => e.recordId === selected?.input.id);
   async function evaluate() {
@@ -44,7 +44,7 @@ export default function DecisionEvaluationPanel() {
       // Recheck the cookie as well as storage notifications before exposing a late response.
       const ownerResponse = await fetch("/api/ledger/owner", { signal: controller.signal, credentials: "same-origin", cache: "no-store" }); const current = await ownerResponse.json();
       if (!ownerResponse.ok || current.ownerId !== owner) { if (generation === epoch.current) { store.invalidateOwner(); setState(null); setEvaluations([]); setError("所有者を再確認できないため結果を破棄しました。再読み込みしてください。"); } return; }
-      if (generation === epoch.current && !controller.signal.aborted) setEvaluations(records.map((r) => { const value = prices.get(r.input.frozen.context.ticker)!; return evaluateDecisionRecord(r, value.stock, new Date(), value.error); }));
+      if (generation === epoch.current && !controller.signal.aborted) setEvaluations(records.map((r) => { const value = prices.get(r.input.frozen.context.ticker)!; return evaluateDecisionRecord(r, value.stock, new Date(), value.error, { serverConfirmed: state.confirmedRecordIds?.includes(r.input.id) === true }); }));
     } catch (e) { if (generation === epoch.current && !controller.signal.aborted) setError(e instanceof Error ? e.message : "評価失敗"); } finally { if (generation === epoch.current) setBusy(false); }
   }
   return <div className="min-h-screen bg-slate-50 text-slate-900"><main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
@@ -60,7 +60,7 @@ export default function DecisionEvaluationPanel() {
 }
 export function CohortSummary({ cohort: c }: { cohort: EvaluationCohort }) {
   return <article className="space-y-2 rounded border border-slate-200 p-3 text-sm leading-7">
-    <h3 className="font-semibold">{origins[c.origin]} / {c.period.start}〜{c.period.end} / {c.id}</h3>
+    <h3 className="font-semibold">{c.serverConfirmed ? "正本一致確認済み" : "正本未確認・非公式"} / {origins[c.origin]} / {c.period.start}〜{c.period.end} / {c.id}</h3>
     <p>原本{c.records.length}件、採用{c.admitted.length}件、重複除外{c.duplicates.length}件、予定期間未確認{c.unknownOverlap.length}件。観測待ち{c.stateCounts.waiting}・部分{c.stateCounts.partial}・完了{c.stateCounts.complete}・評価不可{c.stateCounts.unavailable}。</p>
     {c.forecast.length ? c.forecast.map((forecast) => <p key={forecast.groupId}>
       {forecast.groupId}：Brier {fmt(forecast.brier)} / n={forecast.n}。
@@ -89,7 +89,7 @@ function RecordEvaluation({ record: r, value: e }: { record: DecisionRecord; val
     <h2 className="font-bold">{r.input.thesis.title} / {states[e.state]}</h2>
     <p className="text-sm leading-7">選択 {r.input.choice === "defer" ? "見送り（実損益を作りません）" : POLICY_LABELS[r.input.choice]} / 固定代替 {r.input.rejected.map((id) => POLICY_LABELS[id]).join("・") || "なし"}。理由：{r.input.thesis.reason}。却下理由：{r.input.rejectionReason}</p>
     <p className="text-sm leading-7">基準 {e.basisDate} / C₀={f.basis.lastClose} {f.basis.currency} / R={e.remaining ?? "不明"}・観測{e.observed}。最初の将来足 {e.firstFutureDate ?? "未観測"} / 予定終端{e.plannedEnd ?? "未確認"} / 採点終端{e.terminalDate ?? "未完了"} / 終値リターン{fmt(e.returnPct, "%")}。</p>
-    <p className="break-all text-xs">サーバー受付 {r.receipt?.serverFrozenAt ?? "未受付"} / {r.receipt?.submission ?? "経路未確認"} / {origins[e.origin]} / 記録ID {r.input.id}</p>
+    <p className="break-all text-xs">サーバー受付 {r.receipt?.serverFrozenAt ?? "未受付"} / {r.receipt?.submission ?? "経路未確認"} / {origins[e.origin]} / 正本照合 {e.serverConfirmed ? "現在応答と一致" : "未確認・非公式の端末検算"} / 記録ID {r.input.id}</p>
     {[...e.reasons, ...e.timingReasons].map((reason, i) => <p className="text-sm text-amber-900" key={i}>{reason}</p>)}
 
     {e.forecasts.map((forecast) => <article key={forecast.groupId} className="space-y-1 rounded bg-slate-50 p-3 text-sm leading-7">
