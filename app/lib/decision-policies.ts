@@ -195,11 +195,15 @@ export function policyContentId(value: unknown): string {
   for (let i = 0; i < content.length; i++) hash = BigInt.asUintN(64, (hash ^ BigInt(content.charCodeAt(i))) * BigInt("1099511628211"));
   return hash.toString(16).padStart(16, "0");
 }
+/** Both frozen model versions use this identifier grammar, with their original version prefix. */
+export function decisionPolicySettingsId(context: DecisionContext, pathsSettingsId: string, condition: PathCondition, settings: PolicySettings, version: "policies-v1" | "policies-v1.1" = POLICIES_VERSION): string {
+  return `${version}?${serializeDecisionContext(context)}&pathsSettings=${encodeURIComponent(pathsSettingsId)}&condition=${condition}&capital=${settings.initialCapital}&costBps=${settings.costBps}&rule=${settings.reentryRule}&triggerPct=${settings.reentryThresholdPct}&signalDeadline=${settings.signalDeadline}&fraction=${settings.reentryFraction}&terminal=scheduled-R-close&buy=fee-inclusive`;
+}
 export function buildDecisionPolicies(snapshot: Snapshot, context: DecisionContext, settings: PolicySettings, condition: PathCondition = "joint", upperPct = 5): DecisionPoliciesResult {
   const errors = validatePolicySettings(settings); if (errors.length) throw new Error(errors.join(" "));
   if (!["return", "volatility", "joint"].includes(condition)) throw new Error("類似条件が不正です。");
   const paths = buildDecisionPaths(snapshot, context, upperPct), group = paths.groups.find((g) => g.id === condition);
-  const settingsId = `${POLICIES_VERSION}?${serializeDecisionContext(context)}&pathsSettings=${encodeURIComponent(paths.settingsId)}&condition=${condition}&capital=${settings.initialCapital}&costBps=${settings.costBps}&rule=${settings.reentryRule}&triggerPct=${settings.reentryThresholdPct}&signalDeadline=${settings.signalDeadline}&fraction=${settings.reentryFraction}&terminal=scheduled-R-close&buy=fee-inclusive`;
+  const settingsId = decisionPolicySettingsId(context, paths.settingsId, condition, settings);
   const result: DecisionPoliciesResult = { status: paths.status, reason: paths.reason, pathsStatus: paths.status, modelVersion: POLICIES_VERSION, pathsVersion: PATHS_VERSION, context: { ...context }, condition, settings: { ...settings }, horizon: paths.horizon, elapsed: paths.elapsed, remaining: paths.remaining, effectiveSignalDeadline: Math.min(settings.signalDeadline, Math.max(0, (paths.remaining ?? 0) - 1)), lowerThresholdPct: paths.lowerThresholdPct, upperThresholdPct: paths.upperThresholdPct, currency: snapshot.basis.currency, settingsId,
     populationId: policyContentId({ version: PATHS_VERSION, settings: paths.settingsId, condition, adopted: group?.paths.map((p) => [p.candidate, p.complete]) ?? [] }),
     inputId: policyContentId({ version: POLICIES_VERSION, pathsVersion: PATHS_VERSION, currency: snapshot.basis.currency, context, prices: snapshot.basis.eligiblePrices }),

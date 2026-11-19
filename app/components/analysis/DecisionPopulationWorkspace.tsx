@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { capturePopulation } from "../../lib/decision-record-capture";
 import { decisionViewHref } from "../../lib/decision-navigation";
 import { buildDecisionSnapshot, DECISION_MARKETS, defaultDecisionContext, HISTORICAL_BARS, parseDecisionContext, serializeDecisionContext } from "../../lib/decision-context";
 import { buildCrossPopulation, buildHistoryPopulation, POPULATION_INDICATORS, POPULATION_VERSION, type PopulationIndicator } from "../../lib/decision-population";
@@ -12,6 +13,8 @@ import AnalysisGuide from "./AnalysisGuide";
 import DataQualityNotice from "./DataQualityNotice";
 import DecisionPopulationChart from "./DecisionPopulationChart";
 import EvidenceSummary from "./EvidenceSummary";
+import DecisionRecordEvidence from "./DecisionRecordEvidence";
+import { freezeDecision, freezePopulationResult, populationView, snapshotInputId } from "../../lib/decision-records";
 
 const inputClass = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 function readState() {
@@ -85,6 +88,8 @@ export default function DecisionPopulationWorkspace() {
     return [history, ...(stocks ? [selected, reference].map((universe) => buildCrossPopulation(snapshot, context, state.indicator, state.threshold, universe, stocks)) : [])];
   }, [context, snapshot, state.indicator, state.threshold, stocks, selected, reference]);
   const active = state.mode === "history" ? results[0] : results[1];
+  const evidenceFrozen = useMemo(() => snapshot?.ok && context && active ? freezeDecision(snapshot, context, state.values, null, null, { version: POPULATION_VERSION, context, view: populationView(state.values), basisId: snapshotInputId(snapshot), displayedAt: new Date().toISOString(), source: "/decision/population", result: freezePopulationResult(active), dataQuality: snapshot.source.dataQuality ?? null }) : null, [snapshot, context, active, state.values]);
+  useEffect(() => { if (context && snapshot?.ok && active) capturePopulation(context, state.values, snapshot, active); }, [context, snapshot, active, state.values]);
   const unit = state.indicator === "volatility-20" ? "%/年" : "%";
   const set = (key: string, value: string) => setValues((previous) => ({ ...previous, [key]: value }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -150,6 +155,7 @@ export default function DecisionPopulationWorkspace() {
           <div className="flex flex-wrap gap-2" role="group" aria-label="分布の表示方式"><button className="rounded border px-3 py-2 text-sm" aria-pressed={!cumulative} onClick={() => setCumulative(false)}>ヒストグラム</button><button className="rounded border px-3 py-2 text-sm" aria-pressed={cumulative} onClick={() => setCumulative(true)}>経験累積分布</button></div>
           <DecisionPopulationChart result={active} cumulative={cumulative} />
           <p className="text-xs leading-6 text-slate-600">百分位は100×（現在値未満の件数＋同値件数の半分）÷採用件数。同値だけなら同じ現在値は50%。累積分布と裾の割合は「以下」なので同値を全件含みます。0件・1件の順位は表示しません。連続する計算窓や同日銘柄は依存し、件数は独立な証拠数ではありません。信頼区間は計算していません。</p>
+          {evidenceFrozen && <DecisionRecordEvidence frozen={evidenceFrozen} stock={data!} section="population" />}
           <EvidenceSummary evidence={{ method: "descriptive", statement: "現在の状態を過去または同時点の経験分布と比較しています。将来の上昇確率や前向き成績ではありません。", settingsId: active.settingsId, modelVersion: POPULATION_VERSION, sample: { count: active.stats.count, unit: active.cohort.unit, dependence: "重複窓・同日共通要因による依存あり" }, comparison: active.cohort.definition, limitations: ["比較対象の変更・探索で順位が変わります。", "現在のリスト・取得可能な有効終値に限定。時点構成、廃止銘柄と終端損益は未反映。", "修復済み入力の時点切り出し後の計算です。取得・調整・修復全体が当時の情報集合を再現する保証ではありません。"] }} />
           <details><summary className="cursor-pointer text-sm font-semibold">採用した観測一覧（{active.stats.count}件）</summary><div className="mt-3 max-h-80 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">日付</th><th className="p-2">銘柄</th><th className="p-2">指標値</th>{active.cohort.kind === "same-time-cross-section" && <th className="p-2">基準日以前の無効終値除外</th>}</tr></thead><tbody>{active.observations.map((p) => <tr key={`${p.ticker}-${p.date}`} className="border-t"><td className="p-2 whitespace-nowrap">{p.date}</td><td className="p-2">{p.name} ({p.ticker})</td><td className="p-2 whitespace-nowrap">{fmt(p.value, unit)}</td>{active.cohort.kind === "same-time-cross-section" && <td className="p-2">{p.excludedInvalidClose ?? 0}行</td>}</tr>)}</tbody></table></div></details>
           <details><summary className="cursor-pointer text-sm font-semibold">除外理由（{active.exclusions.length}件）</summary><ul className="mt-2 max-h-64 space-y-2 overflow-auto text-xs">{active.exclusions.map((p, i) => <li key={`${p.ticker}-${p.date}-${i}`}>{p.ticker} / {p.date ?? "利用可能日なし"}：{p.reason}</li>)}</ul></details>
