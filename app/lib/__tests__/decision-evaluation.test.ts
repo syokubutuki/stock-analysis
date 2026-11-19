@@ -165,3 +165,29 @@ test("S06 独立P2: S03 joint実表示→S04 returnの正規記録は戻り条�
   paths.s03Display = { selectedGroupId: "return", displayedGroupIds: ["unconditional", "return"], matchingGroupIds: ["unconditional", "return"], observedAt: paths.observedAt };
   assert.notEqual(decisionEvidenceScope(input.frozen, "paths"), null);
 });
+
+test("旧記録の現行構成は明示的な現行構成と一致し、異なる取込原本は分ける", () => {
+  const { record } = fixture();
+  const paths = record.input.frozen.paths!;
+  const selectedGroupId = record.input.frozen.policies!.condition;
+  const displayedGroupIds = paths.groups.map(group => group.id);
+  paths.s03Display = { selectedGroupId, displayedGroupIds, matchingGroupIds: displayedGroupIds, observedAt: paths.observedAt };
+  function withComposition(composition: string, compositionId: string) {
+    const copy = structuredClone(record);
+    const pop = copy.input.frozen.population;
+    assert.equal(pop.status, "observed");
+    if (pop.status !== "observed") throw new Error("観測済み母集団が必要です");
+    Object.assign(pop.display.view, { composition, compositionId });
+    return copy;
+  }
+  const current = withComposition("current", "");
+  const fileA = withComposition("imported", "a".repeat(64));
+  const fileB = withComposition("imported", "b".repeat(64));
+  const keys = [decisionEvaluationSpec, ...(["population", "paths", "compare"] as const)
+    .map(section => (r: DecisionRecord) => decisionEvidenceScope(r.input.frozen, section))];
+  for (const key of keys) {
+    assert.equal(key(record), key(current));
+    assert.notEqual(key(current), key(fileA));
+    assert.notEqual(key(fileA), key(fileB));
+  }
+});

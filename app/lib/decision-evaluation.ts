@@ -127,9 +127,20 @@ export function evaluateDecisionRecord(record: DecisionRecord, stock: StockData 
   }
   return result;
 }
+function evaluationPopulationView(frozen: DecisionFrozen): Record<string, string> {
+  const population = frozen.population;
+  const view = population.status === "observed" ? population.display.view : population.view;
+  if (view.composition !== undefined && view.composition !== "current") return view;
+  // The legacy default and S10's explicit current-list selector describe the same universe.
+  const current = { ...view };
+  delete current.composition;
+  delete current.compositionId;
+  return current;
+}
+
 /** Model specification, not a date/input realization: comparable different days can share a cohort. */
 export function decisionEvaluationSpec(record: DecisionRecord): string {
-  const f = record.input.frozen, p = f.policies, paths = f.paths, pop = f.population.status === "observed" ? f.population.display.view : f.population.view;
+  const f = record.input.frozen, p = f.policies, paths = f.paths, pop = evaluationPopulationView(f);
   return canonicalDecisionJson({ evaluation: EVALUATION_VERSION,
     ticker: f.context.ticker, market: f.context.market, history: f.context.historicalRange, H: f.context.horizon, k: f.basis.elapsed, R: f.basis.remaining, currency: f.basis.currency, sanitizer: f.sanitizerVersion, comparisonLoss: f.comparisonLoss,
     populationRule: pop, populationObservation: f.population.status === "observed" ? { version: f.population.display.version, cohort: f.population.display.result.cohort.id, indicator: f.population.display.result.indicator, threshold: f.population.display.result.threshold } : null, 
@@ -310,7 +321,7 @@ export function decisionRecordReturnHref(record: DecisionRecord, section: "popul
 
 /** Match the calculated model/target/population rule, without borrowing another model's results. */
 export function decisionEvidenceScope(f: DecisionFrozen, section: "population" | "paths" | "compare"): string | null {
-  const view = f.population.status === "observed" ? f.population.display.view : f.population.view;
+  const view = evaluationPopulationView(f);
   const common = { ticker: f.context.ticker, market: f.context.market, history: f.context.historicalRange, H: f.context.horizon, k: f.basis.elapsed, R: f.basis.remaining, currency: f.basis.currency, sanitizer: f.sanitizerVersion, comparisonLoss: section === "population" ? f.context.lossThreshold ?? null : f.comparisonLoss, view };
   if (section === "population") return f.population.status === "observed" ? canonicalDecisionJson({ common, section, model: f.population.display.version, cohort: f.population.display.result.cohort.id, indicator: f.population.display.result.indicator, threshold: f.population.display.result.threshold }) : null;
   const p = f.paths;

@@ -170,6 +170,12 @@ export default function DecisionWorkspace() {
             <Link href={decisionViewHref(context, values, "/decision/paths")}>類似局面の残り期間を見る</Link>
             <Link href={decisionViewHref(context, values, "/decision/compare")}>保有・縮小・待機を比べる</Link>
           </nav>}
+          <nav aria-label="記録と長期の検討" className="mb-5 flex flex-wrap gap-x-5 gap-y-3 text-blue-700 underline">
+            <Link href={context ? decisionViewHref(context, values, "/decision/theses") : "/decision/theses"}>保有理由と見直し条件を記録する</Link>
+            <Link href="/decision/records">保存した判断を評価する</Link>
+            <Link href="/planning">積立・取り崩しと資金不足を試算する</Link>
+            <Link href="/valuation">株価が前提とする利益成長を逆算する</Link>
+          </nav>
           <h2 className="font-semibold">使える既存分析へ</h2>
           <p className="mt-2 text-xs leading-6 text-slate-600">既存の詳細分析は銘柄だけを引き継ぎます。判断日や仮説起点は連動しないため、移動先で分析期間を指定してください。</p>
           <Link className="mt-3 inline-block text-blue-700 underline" href={`/?ticker=${encodeURIComponent(context?.ticker ?? "7203.T")}&panel=cond-nday-move`}>値動き条件別の将来分布・売買検証を開く</Link>
