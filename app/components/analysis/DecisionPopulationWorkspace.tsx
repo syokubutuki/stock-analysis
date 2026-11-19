@@ -100,8 +100,9 @@ export default function DecisionPopulationWorkspace() {
     if (!context || !snapshot?.ok) return [];
     const history = buildHistoryPopulation(snapshot, context, state.indicator, state.threshold);
     if (state.composition === "imported") return [history, ...(stocks && imported && selection ? [buildHistoricalCrossPopulation(snapshot, context, state.indicator, state.threshold, imported, selection, stocks)] : [])];
-    return [history, ...(stocks ? [selected, reference].map((universe) => buildCrossPopulation(snapshot, context, state.indicator, state.threshold, universe, stocks)) : [])];
-  }, [context, snapshot, state.indicator, state.threshold, state.composition, stocks, selected, reference, imported, selection]);
+    const universeIds = [state.universe, state.universe === "core30" ? "sec-auto" : "core30"];
+    return [history, ...(stocks ? universeIds.map((id) => buildCrossPopulation(snapshot, context, state.indicator, state.threshold, getUniverse(id)!, stocks)) : [])];
+  }, [context, snapshot, state.indicator, state.threshold, state.composition, stocks, state.universe, imported, selection]);
   const active = state.mode === "history" ? results[0] : results[1];
   const evidenceFrozen = useMemo(() => snapshot?.ok && context && active ? freezeDecision(snapshot, context, state.values, null, null, { version: POPULATION_VERSION, context, view: populationView(state.values), basisId: snapshotInputId(snapshot), displayedAt: new Date().toISOString(), source: "/decision/population", result: freezePopulationResult(active), dataQuality: snapshot.source.dataQuality ?? null }) : null, [snapshot, context, active, state.values]);
   useEffect(() => { if (context && snapshot?.ok && active) capturePopulation(context, state.values, snapshot, active); }, [context, snapshot, active, state.values]);
