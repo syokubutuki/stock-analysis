@@ -6,7 +6,8 @@
 //
 // なぜ IndexedDB か: localStorage は同期・5〜10MB上限で 100銘柄×10年(≈15MB)が溢れる。
 // IndexedDB は非同期・大容量でブラウザ再読込を跨いで残る。個人用途なのでサーバ不要。
-import { PricePoint } from "./types";
+import { PRICE_PAYLOAD_VERSION } from "./chart-quote";
+import type { PricePoint } from "./types";
 import { SANITIZER_VERSION, type PriceSanityReport } from "./price-sanity";
 
 const DB_NAME = "stock-analysis-cache";
@@ -25,6 +26,7 @@ export interface CachedPrices {
    * undefined = サニタイズ導入前に保存されたもの（＝無条件に無効）。
    */
   sanitizerVersion?: number;
+  pricePayloadVersion?: number;
   /**
    * 取得時の修復記録。**キャッシュにも必ず持たせる**。
    * これが無いと、キャッシュ命中したページでは修復の開示バナーだけが消え、
@@ -36,8 +38,9 @@ export interface CachedPrices {
 /** TTL とサニタイザ版の両方を満たすエントリだけを有効とみなす。 */
 function isFresh(v: CachedPrices | undefined, maxAgeMs: number, now: number): boolean {
   if (!v || !(v.prices?.length > 0)) return false;
-  if (v.sanitizerVersion !== SANITIZER_VERSION) return false;
-  return now - v.fetchedAt <= maxAgeMs;
+  if (v.pricePayloadVersion !== PRICE_PAYLOAD_VERSION || v.sanitizerVersion !== SANITIZER_VERSION) return false;
+  const age = now - v.fetchedAt;
+  return Number.isFinite(maxAgeMs) && maxAgeMs >= 0 && Number.isFinite(age) && age >= 0 && age <= maxAgeMs;
 }
 
 // 既定TTL: 8時間(日足は1日1回更新。場中に何度開いても最大数回の再取得で収まる)。
@@ -129,7 +132,7 @@ export async function putCached(
       const tx = db.transaction(STORE, "readwrite");
       tx.objectStore(STORE).put({
         ticker, name, prices, fetchedAt: Date.now(),
-        sanitizerVersion: SANITIZER_VERSION, dataQuality,
+        sanitizerVersion: SANITIZER_VERSION, pricePayloadVersion: PRICE_PAYLOAD_VERSION, dataQuality,
       } as CachedPrices);
       tx.oncomplete = () => { resolve(); db.close(); };
       tx.onerror = () => { resolve(); db.close(); };

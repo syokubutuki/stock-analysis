@@ -52,6 +52,14 @@ describe("repairPriceGlitches: 1306.T 型スケール破損の回帰（CLAUDE.md
     assert.equal(report.suspects.length, 0, "修復できたものは疑いに残さない");
   });
 
+  test("スケール修復後も取得元の始値欠測を保持する", () => {
+    const data = fx.benchmarkRaw.map((row): PricePoint => row.time === "2025-09-17"
+      ? { ...row, missingQuoteFields: ["open"] } : row);
+    const { prices, report } = repairPriceGlitches(data);
+    assert.equal(report.repaired.length, 1);
+    assert.deepEqual(prices.find((row) => row.time === "2025-09-17")?.missingQuoteFields, ["open"]);
+  });
+
   test("修復前後の実値（画面の開示に使う値）を固定する", () => {
     const { report } = repairPriceGlitches(fx.benchmarkRaw);
     const points = report.repaired[0].points.map((p) => ({

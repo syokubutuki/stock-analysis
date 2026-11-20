@@ -1,5 +1,7 @@
 import "server-only";
 
+import { chartDailyTiming } from "./stock-daily-timing";
+import { chartQuotePrice } from "./chart-quote";
 import type { PricePoint, StockData } from "./types";
 import { isFundCode, yahooSymbolFromTicker } from "./instrument-resolver";
 import {
@@ -358,25 +360,16 @@ async function fetchChartData(ticker: string, range: StockRange): Promise<StockD
   const quote = result.indicators?.quote?.[0];
   const adjClose = result.indicators?.adjclose?.[0]?.adjclose;
   if (!quote || timestamps.length === 0) throw new StockSourceError(`No price data for ${ticker}`, 404);
+  const labels: string[] = [];
   const prices = timestamps
     .map((timestamp: number, index: number): PricePoint | null => {
-      const rawClose = quote.close[index];
-      const close = adjClose ? adjClose[index] : rawClose;
-      if (close == null || rawClose == null) return null;
-      const adjustment = adjClose && rawClose !== 0 ? close / rawClose : 1;
       const date = new Date(timestamp * 1000);
       const time = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-      return {
-        time,
-        open: (quote.open[index] ?? rawClose) * adjustment,
-        high: (quote.high[index] ?? rawClose) * adjustment,
-        low: (quote.low[index] ?? rawClose) * adjustment,
-        close,
-        volume: quote.volume[index] || 0,
-      };
+      labels[index] = time;
+      return chartQuotePrice(time, quote, index, adjClose);
     })
     .filter((price): price is PricePoint => price !== null);
-  return { ticker, name: meta.shortName || meta.symbol || ticker, currency: meta.currency || "JPY", prices };
+  return { ticker, name: meta.shortName || meta.symbol || ticker, currency: meta.currency || "JPY", prices, ...(ticker.endsWith(".T") ? { dailyTiming: chartDailyTiming(timestamps, labels, meta.exchangeTimezoneName, meta.exchangeName, new Date().toISOString()) } : {}) };
 }
 
 export async function fetchStockSource(ticker: string, range: StockRange): Promise<StockData> {

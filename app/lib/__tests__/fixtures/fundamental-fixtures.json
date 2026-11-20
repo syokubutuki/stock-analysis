@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "provider": "local-file",
+  "retrievedAt": "2025-02-02T00:00:00Z",
+  "observations": [
+    {
+      "value": 5.0,
+      "provenance": {
+        "origin": "observed",
+        "unit": "currency/share",
+        "referenceDate": "2024-12-31",
+        "currency": "USD",
+        "reportingScope": "consolidated",
+        "accountingPeriod": {
+          "kind": "annual",
+          "start": "2024-01-01",
+          "end": "2024-12-31"
+        },
+        "accountingStandard": "US-GAAP",
+        "splitBasis": "2025年普通株基準",
+        "shareClass": "common",
+        "priceBasis": null,
+        "observation": {
+          "provider": "local-file",
+          "sourceUrl": "https://example.invalid/fixture-filing",
+          "publishedAt": "2025-02-01T10:05:00Z",
+          "retrievedAt": "2025-02-02T00:00:00Z",
+          "revisionId": "0000000001-25-000001",
+          "financialEvidence": {
+            "issuerCik": "0000000001",
+            "ticker": "DEMO",
+            "issuerName": "架空テスト発行体",
+            "metric": "diluted-eps",
+            "rawValue": 5,
+            "rawUnit": "USD/shares",
+            "conversion": "identity",
+            "fiscalPeriodStart": "2024-01-01",
+            "fiscalPeriodEnd": "2024-12-31",
+            "periodDays": 366,
+            "accession": "0000000001-25-000001",
+            "form": "10-K",
+            "filedDate": "2025-02-01",
+            "acceptedAt": "2025-02-01T10:00:00Z",
+            "apiUrl": "https://example.invalid/fixture.json",
+            "revision": "as-filed-or-represented",
+            "historyComplete": false,
+            "license": "合成固定fixture。実企業の値ではない。再利用可。"
+          }
+        }
+      }
+    },
+    {
+      "value": 100.0,
+      "provenance": {
+        "origin": "observed",
+        "unit": "million-currency",
+        "referenceDate": "2024-12-31",
+        "currency": "USD",
+        "reportingScope": "consolidated",
+        "accountingPeriod": {
+          "kind": "annual",
+          "start": "2024-01-01",
+          "end": "2024-12-31"
+        },
+        "accountingStandard": "US-GAAP",
+        "splitBasis": "2025年普通株基準",
+        "shareClass": "common",
+        "priceBasis": null,
+        "observation": {
+          "provider": "local-file",
+          "sourceUrl": "https://example.invalid/fixture-filing",
+          "publishedAt": "2025-02-01T10:05:00Z",
+          "retrievedAt": "2025-02-02T00:00:00Z",
+          "revisionId": "0000000001-25-000001",
+          "financialEvidence": {
+            "issuerCik": "0000000001",
+            "ticker": "DEMO",
+            "issuerName": "架空テスト発行体",
+            "metric": "net-income",
+            "rawValue": 100000000,
+            "rawUnit": "USD",
+            "conversion": "divide-1000000",
+            "fiscalPeriodStart": "2024-01-01",
+            "fiscalPeriodEnd": "2024-12-31",
+            "periodDays": 366,
+            "accession": "0000000001-25-000001",
+            "form": "10-K",
+            "filedDate": "2025-02-01",
+            "acceptedAt": "2025-02-01T10:00:00Z",
+            "apiUrl": "https://example.invalid/fixture.json",
+            "revision": "as-filed-or-represented",
+            "historyComplete": false,
+            "license": "合成固定fixture。実企業の値ではない。再利用可。"
+          }
+        }
+      }
+    },
+    {
+      "value": 20.0,
+      "provenance": {
+        "origin": "observed",
+        "unit": "million-shares",
+        "referenceDate": "2024-12-31",
+        "currency": "USD",
+        "reportingScope": "consolidated",
+        "accountingPeriod": {
+          "kind": "annual",
+          "start": "2024-01-01",
+          "end": "2024-12-31"
+        },
+        "accountingStandard": "US-GAAP",
+        "splitBasis": "2025年普通株基準",
+        "shareClass": "common",
+        "priceBasis": null,
+        "observation": {
+          "provider": "local-file",
+          "sourceUrl": "https://example.invalid/fixture-filing",
+          "publishedAt": "2025-02-01T10:05:00Z",
+          "retrievedAt": "2025-02-02T00:00:00Z",
+          "revisionId": "0000000001-25-000001",
+          "financialEvidence": {
+            "issuerCik": "0000000001",
+            "ticker": "DEMO",
+            "issuerName": "架空テスト発行体",
+            "metric": "diluted-weighted-shares",
+            "rawValue": 20000000,
+            "rawUnit": "shares",
+            "conversion": "divide-1000000",
+            "fiscalPeriodStart": "2024-01-01",
+            "fiscalPeriodEnd": "2024-12-31",
+            "periodDays": 366,
+            "accession": "0000000001-25-000001",
+            "form": "10-K",
+            "filedDate": "2025-02-01",
+            "acceptedAt": "2025-02-01T10:00:00Z",
+            "apiUrl": "https://example.invalid/fixture.json",
+            "revision": "as-filed-or-represented",
+            "historyComplete": false,
+            "license": "合成固定fixture。実企業の値ではない。再利用可。"
+          }
+        }
+      }
+    }
+  ],
+  "issues": [],
+  "coverage": {
+    "received": 3,
+    "excluded": 0,
+    "truncated": false,
+    "recentSubmissionsOnly": false,
+    "historyComplete": false
+  }
+}
