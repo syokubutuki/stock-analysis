@@ -9,10 +9,11 @@ export default function GoalPlanningChart({ lines, label }: { lines: PlanningCha
     if (!container.current || !lines.length) return;
     const step = 86400, origin = 946684800;
     const monthLabel = (time: number) => `${Math.round((time - origin) / step)}月`;
+    const manYen = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 6 });
     const chart = createChart(container.current, {
       height: 310, width: container.current.clientWidth,
       layout: { background: { color: "#ffffff" }, textColor: "#475569", fontSize: 11 },
-      localization: { timeFormatter: (time: Time) => monthLabel(Number(time)), priceFormatter: (value: number) => `${(value / 10000).toLocaleString("ja-JP", { maximumFractionDigits: 0 })}万円` },
+      localization: { timeFormatter: (time: Time) => monthLabel(Number(time)), priceFormatter: (value: number) => `${manYen.format(value / 10000)}万円` },
       timeScale: { tickMarkFormatter: (time: Time) => monthLabel(Number(time)), borderVisible: false },
       rightPriceScale: { borderVisible: false },
       grid: { vertLines: { color: "#f1f5f9" }, horzLines: { color: "#f1f5f9" } },
