@@ -80,6 +80,7 @@ export default function DecisionWorkspace() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4">
           <Link href="/" className="text-sm font-semibold text-blue-700">株価構造分析へ戻る</Link>
+          <Link href="/today" className="text-sm text-blue-700 underline underline-offset-2">今日の確認</Link>
           <span className="text-xs text-slate-500">口座・ウォッチリストの登録不要</span>
         </div>
       </header>

@@ -42,6 +42,7 @@ import { useBadgeBacktest } from "../hooks/useBadgeBacktest";
 import { useStopCompare } from "../hooks/useStopCompare";
 import { classifySignalEvent, SIGNAL_EVENT_META } from "../lib/signal-digest";
 import { BacktestResult } from "../lib/badge-backtest";
+import { ACCOUNT_KIND_LABELS, type AccountKind } from "../lib/today-types";
 import AccordionSection, { AccordionItem } from "../components/analysis/AccordionSection";
 import dynamic from "next/dynamic";
 
@@ -433,14 +434,15 @@ export default function PortfolioPage() {
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="bg-white border-b border-gray-200 px-4 py-4">
-        <div className="max-w-7xl mx-auto flex items-start justify-between gap-4">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold text-gray-900">ポートフォリオ・ダッシュボード</h1>
             <p className="text-sm text-gray-500 mt-1">
               ウォッチリストを横断し、今すべき判断を一覧する
             </p>
           </div>
-          <div className="shrink-0 flex items-center gap-2">
+          <div className="min-w-0 flex flex-wrap items-center gap-2">
+            <Link href="/today" className="text-sm text-blue-700 underline underline-offset-2">今日の確認</Link>
             <Link
               href="/axioms"
               className="text-sm text-indigo-600 hover:text-indigo-700 border border-indigo-200 rounded-lg px-3 py-1.5 hover:bg-indigo-50"
@@ -1070,6 +1072,12 @@ function PositionEditor({ item, onSaved }: { item: WatchlistItem; onSaved: () =>
   const [cost, setCost] = useState(item.position?.cost?.toString() ?? "");
   const [target, setTarget] = useState(item.position?.target?.toString() ?? "");
   const [stop, setStop] = useState(item.position?.stop?.toString() ?? "");
+  // 口座区分。"" は未設定（position.account を持たないまま保存する）。
+  // 保存値が既知の区分でなければ未設定として扱う（選択肢に無い値を黙って書き戻さない）。
+  const [account, setAccount] = useState<AccountKind | "">(() => {
+    const a = item.position?.account;
+    return a && Object.hasOwn(ACCOUNT_KIND_LABELS, a) ? a : "";
+  });
 
   const save = () => {
     const num = (s: string) => {
@@ -1081,6 +1089,7 @@ function PositionEditor({ item, onSaved }: { item: WatchlistItem; onSaved: () =>
       cost: num(cost) ?? 0,
       target: num(target),
       stop: num(stop),
+      ...(account ? { account } : {}),
     };
     updateWatchlistItem(item.ticker, { kind, position });
     onSaved();
@@ -1115,6 +1124,23 @@ function PositionEditor({ item, onSaved }: { item: WatchlistItem; onSaved: () =>
       {kind === "held" && numField("取得単価", cost, setCost)}
       {numField(kind === "held" ? "ターゲット" : "指値", target, setTarget)}
       {kind === "held" && numField("ストップ", stop, setStop)}
+      {kind === "held" && (
+        <label className="flex flex-col text-xs text-gray-500">
+          口座区分
+          <select
+            value={account}
+            onChange={(e) => setAccount(e.target.value as AccountKind | "")}
+            className="mt-0.5 px-2 py-1 border border-gray-300 rounded text-sm"
+          >
+            <option value="">未設定</option>
+            {(Object.keys(ACCOUNT_KIND_LABELS) as AccountKind[]).map((k) => (
+              <option key={k} value={k}>
+                {ACCOUNT_KIND_LABELS[k]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button
         onClick={save}
         className="px-3 py-1.5 bg-blue-600 text-white rounded text-sm hover:bg-blue-700"

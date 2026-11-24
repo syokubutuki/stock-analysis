@@ -26,19 +26,31 @@ export interface CacheEntry {
   prices: PricePoint[];
   name: string;
   dataQuality?: PriceSanityReport;
+  /** /api/stock から受け取った時刻（epoch ms）。任意（後方互換）。 */
+  fetchedAt?: number;
+}
+
+export interface BenchmarkFetchOptions {
+  /** モジュール内キャッシュの期限（ミリ秒）。これより古い項目は使わずに取り直す。省略時は期限なし（従来どおり）。 */
+  maxAgeMs?: number;
+  /** モジュール内キャッシュを通さずに取り直す（実行中の同じ要求があればそれを待つ）。 */
+  force?: boolean;
 }
 
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<CacheEntry>>();
 
 /** フック外（複数銘柄の一括取得など）からも同じキャッシュを共有して使う。 */
-export function fetchBenchmarkPrices(ticker: string): Promise<CacheEntry> {
-  return fetchBench(ticker);
+export function fetchBenchmarkPrices(ticker: string, options?: BenchmarkFetchOptions): Promise<CacheEntry> {
+  return fetchBench(ticker, options);
 }
 
-async function fetchBench(ticker: string): Promise<CacheEntry> {
+async function fetchBench(ticker: string, options?: BenchmarkFetchOptions): Promise<CacheEntry> {
   const cached = cache.get(ticker);
-  if (cached) return cached;
+  const expired =
+    options?.force === true ||
+    (options?.maxAgeMs !== undefined && (cached?.fetchedAt === undefined || Date.now() - cached.fetchedAt > options.maxAgeMs));
+  if (cached && !expired) return cached;
   const existing = inflight.get(ticker);
   if (existing) return existing;
   const p = (async () => {
@@ -46,7 +58,7 @@ async function fetchBench(ticker: string): Promise<CacheEntry> {
     const json = (await res.json()) as StockData & { error?: string };
     if (!res.ok) throw new Error(json.error || "取得失敗");
     const entry: CacheEntry = {
-      prices: json.prices ?? [], name: json.name ?? ticker, dataQuality: json.dataQuality,
+      prices: json.prices ?? [], name: json.name ?? ticker, dataQuality: json.dataQuality, fetchedAt: Date.now(),
     };
     cache.set(ticker, entry);
     return entry;

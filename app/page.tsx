@@ -384,6 +384,7 @@ export default function AnalysisPage() {
             </p>
           </div>
           <div className="shrink-0 flex items-center flex-wrap gap-2">
+            <Link href="/today" className="text-sm text-blue-700 underline underline-offset-2">今日の確認</Link>
             <Link href="/decision" className="text-sm text-blue-700 underline underline-offset-2">判断の入口</Link>
             <Link
               href="/guide"

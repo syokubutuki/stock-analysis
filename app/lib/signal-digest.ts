@@ -15,6 +15,7 @@ import { computeDFA } from "./fractal";
 import { computeForecastRange } from "./forecast-range";
 import { computeRiskMetrics } from "./risk-metrics";
 import { computeBOCPD } from "./bocpd";
+import type { AccountKind } from "./today-types";
 
 // ---- 時間軸 ----
 
@@ -228,6 +229,8 @@ export interface Position {
   cost: number;
   target?: number;
   stop?: number;
+  /** 口座区分（/today の §3.1）。任意。未設定の既存データはそのまま読める。 */
+  account?: AccountKind;
 }
 
 export type HeldBadge = "stop" | "takeProfit" | "addOn" | "hold";

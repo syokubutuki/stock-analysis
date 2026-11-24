@@ -33,6 +33,8 @@ export interface CachedPrices {
    * 「リロードしたら警告が消えた＝直ったのか？」という誤解を生む。
    */
   dataQuality?: PriceSanityReport;
+  /** 価格の通貨（/api/stock の StockData.currency）。この欄を足す前に保存した項目には無い。 */
+  currency?: string;
 }
 
 /** TTL とサニタイザ版の両方を満たすエントリだけを有効とみなす。 */
@@ -122,7 +124,8 @@ export async function putCached(
   ticker: string,
   name: string,
   prices: PricePoint[],
-  dataQuality?: PriceSanityReport
+  dataQuality?: PriceSanityReport,
+  currency?: string
 ): Promise<void> {
   if (!prices || prices.length === 0) return;
   const db = await openDb();
@@ -133,6 +136,7 @@ export async function putCached(
       tx.objectStore(STORE).put({
         ticker, name, prices, fetchedAt: Date.now(),
         sanitizerVersion: SANITIZER_VERSION, pricePayloadVersion: PRICE_PAYLOAD_VERSION, dataQuality,
+        ...(currency ? { currency } : {}),
       } as CachedPrices);
       tx.oncomplete = () => { resolve(); db.close(); };
       tx.onerror = () => { resolve(); db.close(); };
