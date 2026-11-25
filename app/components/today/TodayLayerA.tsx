@@ -12,6 +12,8 @@ import { EVIDENCE_METHOD_LABELS, type AnalysisEvidence } from "../../lib/analysi
 import type { DecisionRecord, ReviewCondition } from "../../lib/decision-records";
 import type { DeriskCrossRow } from "../../lib/derisk-cross";
 import { DERISK_EVIDENCE, corrStageEvidence, volStageEvidence } from "../../lib/today-evidence";
+import { upcomingEvents } from "../../lib/event-calendar";
+import { zonedNow } from "../../lib/today-brief";
 import { ACCOUNT_KIND_LABELS, STAGE_LABELS, type TodayBrief, type TodayChange, type TodayHolding } from "../../lib/today-types";
 import {
   PARTIAL_LABELS,
@@ -108,6 +110,53 @@ function heldRow(brief: TodayBrief, ticker: string): DeriskCrossRow | undefined 
 function accountNote(holdings: TodayHolding[], ticker: string): string | null {
   const a = holdings.find((h) => h.ticker === ticker)?.account ?? null;
   return a ? `口座区分: ${ACCOUNT_KIND_LABELS[a]}` : "口座区分: 未設定";
+}
+
+const UPCOMING_DAYS = 7;
+const WEEKDAY_JA = ["日", "月", "火", "水", "木", "金", "土"];
+const REGION_LABEL = { US: "米国", JP: "日本" } as const;
+
+/** YYYY-MM-DD（曜）。暦日の曜日なので UTC で数える。 */
+function dateWithWeekday(date: string): string {
+  return `${date}（${WEEKDAY_JA[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
+}
+
+/**
+ * 今後7日のイベント（表示だけ。判定には入れない。§4.3・T5）。「今日」は brief を作ったときの now の東京の日付。
+ * 表が切れているときは「予定なし」と出さず、その表ごとに確認できないと書く。売買の示唆は書かない。
+ */
+function UpcomingEventsRow({ now }: { now: Date }) {
+  const today = zonedNow(now, "Asia/Tokyo").date;
+  const { items, expired } = upcomingEvents(today, UPCOMING_DAYS);
+  return (
+    <div data-row="upcoming-events" className="space-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-slate-500">今後7日のイベント</span>
+        <span className="text-[11px] text-slate-500">{today} から{UPCOMING_DAYS}日後まで・表示だけで判定には入れません</span>
+      </div>
+      {items.length > 0 && (
+        <ul className="space-y-0.5 pl-2 text-xs">
+          {items.map((e) => (
+            <li key={`${e.date}-${e.id}`} data-event={e.id} className="break-words">
+              <span className="tabular-nums">{dateWithWeekday(e.date)}</span> {e.label}
+              <span className="text-slate-500">（{REGION_LABEL[e.region]}）</span>
+              {e.note && <span className="block pl-2 text-[11px] text-slate-500">{e.note}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {expired.map((x) => (
+        <p key={x.id} data-expired={x.id} className="pl-2 text-xs text-amber-800 break-words">
+          {x.label}の表は {x.coverageEnd} までです。この期間の予定は確認できません。
+        </p>
+      ))}
+      {items.length === 0 && expired.length === 0 && (
+        <p className="pl-2 text-xs text-slate-600 break-words">
+          この7日間に、表にある予定はありません（対象: FOMC・日銀・米CPI・米雇用統計・SQ・東証の休場日）
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function TodayLayerA({ brief, holdings, records, now, targetsPending = false, targetProgress = { done: 0, total: 0 } }: TodayLayerAProps) {
@@ -254,9 +303,10 @@ export default function TodayLayerA({ brief, holdings, records, now, targetsPend
           <MethodTag evidence={null} />
           <Link href="/decision/theses" className="text-[11px] text-blue-700 underline underline-offset-2">記録の一覧</Link>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-slate-500">今後7日のイベント・決算日</span>
-          <span className="text-slate-600">表示は未実装です（予定が無いという意味ではありません）</span>
+        <UpcomingEventsRow now={now} />
+        <div data-row="earnings" className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-slate-500">決算日</span>
+          <span className="text-slate-600">未取得（取得元が未接続です。予定が無いという意味ではありません）</span>
         </div>
       </div>
 

@@ -66,6 +66,7 @@ const isStr = (v: unknown): v is string => typeof v === "string";
 const isNonEmptyStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isIsoTime = (v: unknown): v is string => isNonEmptyStr(v) && Number.isFinite(Date.parse(v));
 const own = (o: Obj, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const STAGES: readonly Stage[] = ["normal", "high", "extreme"];
 const VERDICTS: readonly TodayVerdict[] = ["no-change", "review", "undetermined", "no-baseline"];
@@ -123,6 +124,8 @@ export function isTodayLogEntry(v: unknown): v is TodayLogEntry {
   if (!isStr(v.verdict) || !(VERDICTS as readonly string[]).includes(v.verdict)) return false;
   if (!Array.isArray(v.changes) || !v.changes.every(isTodayChange)) return false;
   if (v.action !== "none" && v.action !== "changed") return false;
+  // id は T4 以降のエントリだけが持つ（旧いエントリには無い）。持つなら UUID。
+  if (v.id !== undefined && !(isStr(v.id) && UUID_RE.test(v.id))) return false;
   return v.note === undefined || isStr(v.note);
 }
 

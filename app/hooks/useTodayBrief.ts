@@ -15,6 +15,9 @@
 //   ・モジュール内キャッシュは TODAY_MEM_MAX_AGE_MS で切る。タブを開いたまま日をまたいだときに、
 //     古い価格で判定を出さないため（IndexedDB の8時間の層と CDN の層は変えない）。
 //   ・時刻の出どころは1回の計算につき1つ（ここで作る new Date()）。計算層は Date.now() を呼ばない。
+//   ・配信元の取得時刻（StockData.sourceFetchedAt）を系列ごとに計算層へ渡す。計算層が「確定前に取得された行」や
+//     「取得時刻が分からない系列」を報告したら、判定に使う系列だけを `/api/stock?fresh=1` で1回だけ取り直す
+//     （§8.4。他の画面の取得とキャッシュの挙動は変えない）。
 //   ・判断記録の読み出しに失敗したら records: null と理由。0件（[]）に落とさない（§5.1 補足）。
 //   ・/today の基準・履歴・現金は「確認した」と現金の入力のときだけ書く。開いただけ・再読み込みしただけでは
 //     書かない（§9.1）。書き込みの例外は握りつぶさず、呼び出し側へ理由として返す。
@@ -23,11 +26,12 @@
 //     store に送らずに読むだけの手段は無い。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePortfolioData } from "./usePortfolioData";
+import { fetchStockFresh, usePortfolioData, type FetchedStock } from "./usePortfolioData";
 import { useBenchmarkSet } from "./useBenchmarkSet";
+import { fetchBenchmarkPrices, type CacheEntry } from "./useBenchmarkPrices";
 import { effectiveKind, getWatchlist, type WatchKind, type WatchlistItem } from "../lib/watchlist";
 import { yahooSymbolFromTicker } from "../lib/instrument-resolver";
-import { computeTodayBrief } from "../lib/today-brief";
+import { computeTodayBrief, refetchKey, refetchTargets } from "../lib/today-brief";
 import {
   TODAY_BASELINE_KEY,
   TODAY_LOG_KEY,
@@ -42,12 +46,16 @@ import {
   type StoredRead,
 } from "../lib/today-baseline";
 import { createDecisionRecordStore } from "../lib/decision-record-store";
+import { createTodayLogStore, isTodayAckWrittenError, TodayLogOwnerChangedError, type TodayLogStoreState } from "../lib/today-log-store";
 import type { DecisionRecord } from "../lib/decision-records";
 import type { PricePoint, StockData } from "../lib/types";
-import type { TodayBaseline, TodayBrief, TodayHolding, TodayLogEntry } from "../lib/today-types";
+import type { TodayAckRecord, TodayBaseline, TodayBrief, TodayHolding, TodayLogEntry } from "../lib/today-types";
 
-/** 参照系列。退避規則の市場共通の2灯（VIX 比・KRE dd60）に使う。 */
-export const TODAY_BENCHMARKS = ["^VIX", "KRE"] as const;
+/**
+ * 参照系列。^VIX・KRE は退避規則の市場共通の2灯（VIX 比・KRE dd60）に使う。^GSPC は判定に使わず、
+ * 米国の休場とみなすときの証人だけに使う（§8.4。^GSPC の取得失敗は判定を止めず、休場とみなさないだけ）。
+ */
+export const TODAY_BENCHMARKS = ["^VIX", "KRE", "^GSPC"] as const;
 const NO_BENCH: readonly string[] = [];
 
 /**
@@ -67,7 +75,8 @@ export type TodayStatus =
   | "ready";
 
 export type AckResult =
-  | { ok: true; ackAt: string; changedTickers: string[]; warning: string | null }
+  /** baseline: 保存した基準（寄り前の通知 T6 が、サーバーへ送る基準を作るのに使う）。 */
+  | { ok: true; ackAt: string; changedTickers: string[]; warning: string | null; baseline: TodayBaseline }
   /**
    * unreadableBaseline: 保存されている基準が読めない（旧形式・壊れた値）ため保存しなかった。
    * 画面で「読めない基準を捨てて新しい基準にする」を明示的に選んだときだけ replaceUnreadable で再度呼ぶ。
@@ -80,6 +89,26 @@ export interface AckOptions {
 }
 
 export type CashResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * 確認の履歴のサーバー保存（T4）の表示用。status が ready のときだけ records の件数を数えてよい
+ * （loading・error のときの records は空で、「0回」という意味ではない）。
+ */
+export interface TodayAckLogView {
+  status: "loading" | "ready" | "error";
+  records: TodayAckRecord[];
+  /** server: 今回サーバーで確かめた。local: 端末の保存だけ（理由は reason）。 */
+  source: "server" | "local";
+  /** 未送信（後で再送する）の件数。 */
+  pending: number;
+  /** サーバーが受け付けなかった（送れなかった）件数と理由。端末には残っている。pending には入れない。 */
+  rejected: number;
+  rejectedReasons: string[];
+  reason: string | null;
+}
+
+const ACK_LOADING: TodayAckLogView = { status: "loading", records: [], source: "local", pending: 0, rejected: 0, rejectedReasons: [], reason: null };
+const ackView = (s: TodayLogStoreState): TodayAckLogView => ({ status: "ready", records: s.records, source: s.source, pending: s.pending, rejected: s.rejected, rejectedReasons: s.rejectedReasons, reason: s.reason });
 
 type RecordsState =
   | { status: "loading" }
@@ -109,14 +138,20 @@ export interface TodayBriefState {
   /** 正規化で重なったウォッチリストの行（空なら重なりなし）。 */
   duplicateTickers: TodayDuplicateTicker[];
   holdings: TodayHolding[];
+  /**
+   * 保有銘柄の直近終値（取得した日足の最後の行の終値。取れていない銘柄はキーが無い）。
+   * 寄り前の通知（T6）が構成比（相対株数）を作るためだけに使う。判定には使わない。
+   */
+  lastCloseByTicker: Record<string, number>;
   brief: TodayBrief | null;
   /** brief を計算したときの now。 */
   computedAt: Date | null;
   /** 計算にかかった時間（ミリ秒）。相関の移動計算の重さを見るため。 */
   computeMs: number | null;
   /**
-   * 判定に使った値のうち、いちばん古い取得時刻（epoch ms）。保有銘柄の価格・参照系列・記録のある銘柄の価格が対象。
-   * IndexedDB から読んだ価格は保存した時刻。取得時刻の分からない値しか無ければ null。
+   * 判定に使った値のうち、いちばん古い**配信元の**取得時刻（StockData.sourceFetchedAt・epoch ms）。
+   * 保有銘柄の価格・参照系列・記録のある銘柄の価格が対象。端末が受け取った時刻・IndexedDB に保存した時刻ではない。
+   * 取得時刻の分からない値は数えない（brief.priceFetch.unknown に出る）。1つも分からなければ null。
    */
   oldestFetchedAt: number | null;
   baseline: TodayBaseline | null;
@@ -144,8 +179,13 @@ export interface TodayBriefState {
   stocks: Record<string, StockData>;
   fetchErrors: Record<string, string>;
   benchmarkError: string | null;
-  /** 「確認した」。brief.snapshot を基準として保存し、確認の履歴に1件足す。 */
-  acknowledge: (action: "none" | "changed", note: string, opts?: AckOptions) => AckResult;
+  /** 確認の履歴のサーバー保存（T4）。端末だけ・未送信を区別して出すための状態。 */
+  ackLog: TodayAckLogView;
+  /**
+   * 「確認した」。brief.snapshot を基準として保存し、確認の履歴に1件足す。
+   * その後サーバーへ送る（非同期）。サーバー保存の失敗は「確認した」自体を失敗にしない（端末に残り、次に開いたときに再送する）。
+   */
+  acknowledge:(action: "none" | "changed", note: string, opts?: AckOptions) => AckResult;
   /** 現金（円）を保存する。null は未入力に戻す。 */
   onCashChange: (yen: number | null) => CashResult;
   /**
@@ -203,6 +243,33 @@ function holdingFrom(n: NormalizedItem, fetched: { name?: string; currency?: str
 }
 
 const allFetched = (tickers: readonly string[], data: Record<string, unknown>) => tickers.every((t) => data[t] !== undefined);
+
+/** 記録のある銘柄の StockData（/api/stock の応答そのまま）。取れなければ null。fresh は「確定前の取得」の取り直し。 */
+async function fetchStockData(ticker: string, fresh: boolean): Promise<StockData | null> {
+  try {
+    const res = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&range=10y${fresh ? "&fresh=1" : ""}`);
+    const json = (await res.json()) as StockData & { error?: string };
+    return res.ok && Array.isArray(json.prices) ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 「確定前に取得された行」の取り直しの結果（この読み込みの間だけ。reload で捨てる）。 */
+interface FreshState {
+  /** refreshNonce。違えば無いものとして扱う。 */
+  nonce: number;
+  /** 取り直しを始めた鍵（refetchKey）。1回だけにするため、終わっても残す。 */
+  attempted: string[];
+  /** 取り直し中の本数。 */
+  inFlight: number;
+  held: Record<string, FetchedStock>;
+  bench: Record<string, CacheEntry>;
+  stocks: Record<string, StockData>;
+}
+const freshEmpty = (nonce: number): FreshState => ({ nonce, attempted: [], inFlight: 0, held: {}, bench: {}, stocks: {} });
+
+const finiteOrNull = (v: number | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 export function useTodayBrief(): TodayBriefState {
   // ページは ssr:false で読み込むので、初回描画から localStorage を読める。
@@ -280,6 +347,60 @@ export function useTodayBrief(): TodayBriefState {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  // ── 確認の履歴のサーバー保存（T4）。開いたときに読み、未送信があれば再送する（判断記録の store と同じ）。 ──
+  // 所有者のキーは判断記録の store が書く。ここは読むだけで、変わったら読み直す。
+  const ackStoreRef = useRef<ReturnType<typeof createTodayLogStore> | null>(null);
+  const [ackLogState, setAckLog] = useState<TodayAckLogView>(ACK_LOADING);
+  // 直近の「確認した」の送信の結果（読み直しで消えないよう ackLog とは別に持つ）。
+  const [ackNote, setAckNote] = useState<string | null>(null);
+  const ackLog = useMemo<TodayAckLogView>(
+    () => (ackNote ? { ...ackLogState, reason: [ackLogState.reason, ackNote].filter(Boolean).join(" ") } : ackLogState),
+    [ackLogState, ackNote],
+  );
+  const [ackNonce, setAckNonce] = useState(0);
+  const ackRetryRef = useRef(0);
+  useEffect(() => {
+    let live = true;
+    let store: ReturnType<typeof createTodayLogStore>;
+    try {
+      store = createTodayLogStore({ fetch: (...args) => fetch(...args), storage: window.localStorage });
+    } catch (e) {
+      queueMicrotask(() => { if (live) setAckLog({ ...ACK_LOADING, status: "error", reason: errorText(e, "確認の履歴の保存領域を開けません") }); });
+      return () => { live = false; };
+    }
+    ackStoreRef.current = store;
+    store
+      .load()
+      .then((s) => {
+        if (!live) return;
+        ackRetryRef.current = 0;
+        setAckLog(ackView(s));
+      })
+      .catch((e: unknown) => {
+        if (!live) return;
+        // 同じタブの判断記録の store が所有者を更新した直後は、読み直せば揃う。続けて食い違うなら止める。
+        if (e instanceof TodayLogOwnerChangedError && ackRetryRef.current < 2) {
+          ackRetryRef.current++;
+          setAckNonce((n) => n + 1);
+          return;
+        }
+        setAckLog({ ...ACK_LOADING, status: "error", reason: errorText(e, "確認の履歴を読み込めませんでした") });
+      });
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key && OWNER_KEYS.has(ev.key)) {
+        store.invalidateOwner();
+        setAckNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      live = false;
+      store.invalidateOwner();
+      if (ackStoreRef.current === store) ackStoreRef.current = null;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [refreshNonce, ackNonce]);
+
   // ── 記録のある保有銘柄の StockData（inspectDecisionRecord が要る） ──
   // /decision の作成・点検画面と同じく /api/stock の応答をそのまま使う。凍結時の照合
   // （通貨・dailyTiming・OHLCV）が同じ経路の値で行われるようにするため。
@@ -295,27 +416,19 @@ export function useTodayBrief(): TodayBriefState {
   }, [recordsState, heldTickers]);
   const recordKey = recordTickers.join("|");
   const stocksKey = `${recordKey}#${refreshNonce}`;
-  const [stocksState, setStocksState] = useState<{ key: string; stocks: Record<string, StockData>; fetchedAt: number } | null>(null);
+  const [stocksState, setStocksState] = useState<{ key: string; stocks: Record<string, StockData> } | null>(null);
   useEffect(() => {
     if (!recordKey) return;
     let live = true;
     const list = recordKey.split("|");
     void (async () => {
       const out: Record<string, StockData> = {};
-      let fetchedAt = Number.POSITIVE_INFINITY;
       for (const t of list) {
-        try {
-          const res = await fetch(`/api/stock?ticker=${encodeURIComponent(t)}&range=10y`);
-          const json = (await res.json()) as StockData & { error?: string };
-          if (res.ok && Array.isArray(json.prices)) {
-            out[t] = json;
-            fetchedAt = Math.min(fetchedAt, Date.now());
-          }
-        } catch {
-          // 取れなかった銘柄は stocks に入れない。計算層が「点検に要る価格がありません」として未判定に数える。
-        }
+        const s = await fetchStockData(t, false);
+        // 取れなかった銘柄は stocks に入れない。計算層が「点検に要る価格がありません」として未判定に数える。
+        if (s) out[t] = s;
       }
-      if (live) setStocksState({ key: stocksKey, stocks: out, fetchedAt });
+      if (live) setStocksState({ key: stocksKey, stocks: out });
     })();
     return () => { live = false; };
   }, [recordKey, stocksKey]);
@@ -333,7 +446,7 @@ export function useTodayBrief(): TodayBriefState {
   };
   const pending: string[] = [];
   if (!heldPricesDone) pending.push(`保有銘柄の価格 ${heldFetched}/${heldTickers.length}`);
-  if (!benchDone) pending.push(`参照系列（^VIX・KRE） ${bench.done}/${bench.total}`);
+  if (!benchDone) pending.push(`参照系列（^VIX・KRE・^GSPC） ${bench.done}/${bench.total}`);
   if (!recordsDone) pending.push("判断記録");
   else if (!stocksDone) pending.push("判断記録の銘柄の価格");
   const targetProgress = {
@@ -341,9 +454,25 @@ export function useTodayBrief(): TodayBriefState {
     total: targetTickers.length,
   };
 
-  const data = useMemo(() => ({ ...target.data, ...held.data }), [target.data, held.data]);
+  // 「確定前に取得された行」の取り直し（§8.4）。取り直した値を、保有・参照系列・記録の銘柄の取得結果の上に重ねる。
+  const [freshRaw, setFresh] = useState<FreshState>(() => freshEmpty(0));
+  // reload（refreshNonce が進む）で前回の取り直しを捨てる。毎回の描画で新しい空の値を作らない（下の useMemo を崩さない）。
+  const fresh = useMemo(() => (freshRaw.nonce === refreshNonce ? freshRaw : freshEmpty(refreshNonce)), [freshRaw, refreshNonce]);
+
+  const data = useMemo(() => ({ ...target.data, ...held.data, ...fresh.held }), [target.data, held.data, fresh.held]);
 
   const holdings = useMemo(() => items.map((n) => holdingFrom(n, data[n.ticker])), [items, data]);
+
+  // 寄り前の通知（T6）用。判定には使わない。
+  const lastCloseByTicker = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const t of heldTickers) {
+      const p = data[t]?.prices;
+      const close = p && p.length > 0 ? p[p.length - 1].close : undefined;
+      if (typeof close === "number" && Number.isFinite(close) && close > 0) out[t] = close;
+    }
+    return out;
+  }, [heldTickers, data]);
 
   const fetchErrors = useMemo(() => {
     const out: Record<string, string> = {};
@@ -351,28 +480,56 @@ export function useTodayBrief(): TodayBriefState {
     return out;
   }, [data]);
 
-  const benchmarkError = bench.failed.length > 0 ? `${bench.failed.join("・")} の取得に失敗しました` : null;
-  const vix = bench.entries.get("^VIX")?.prices;
-  const kre = bench.entries.get("KRE")?.prices;
+  // 判定に使うのは ^VIX・KRE だけ。^GSPC の失敗は休場の証人が居ないことだけを意味する（計算層が扱う）。
+  const failedJudge = bench.failed.filter((t) => t !== "^GSPC");
+  const benchmarkError = failedJudge.length > 0 ? `${failedJudge.join("・")} の取得に失敗しました` : null;
+  const gspcError = bench.failed.includes("^GSPC") ? "^GSPC の取得に失敗しました" : null;
+  const vixEntry = fresh.bench["^VIX"] ?? bench.entries.get("^VIX");
+  const kreEntry = fresh.bench.KRE ?? bench.entries.get("KRE");
+  const gspcEntry = bench.entries.get("^GSPC");
+  const vix = vixEntry?.prices;
+  const kre = kreEntry?.prices;
 
   const records = recordsState.status === "ok" ? recordsState.records : null;
   const recordsError = recordsState.status === "error" ? recordsState.error : null;
   const recordsConfirmedIds = useMemo(() => (recordsState.status === "ok" ? recordsState.confirmedRecordIds : []), [recordsState]);
   const recordsOwnerId = recordsState.status === "ok" ? recordsState.ownerId : null;
   const localOnlyRecordCount = recordsState.status === "error" ? recordsState.localCount : null;
-  const stocks = useMemo(() => (stocksState && stocksState.key === stocksKey ? stocksState.stocks : {}), [stocksState, stocksKey]);
+  const stocks = useMemo(
+    () => (stocksState && stocksState.key === stocksKey ? { ...stocksState.stocks, ...fresh.stocks } : {}),
+    [stocksState, stocksKey, fresh.stocks],
+  );
   const baseline = baselineRead.value;
 
+  // 配信元の取得時刻（StockData.sourceFetchedAt）。端末が受け取った時刻（fetchedAt）ではない。
+  // 分からない値（旧いキャッシュ・旧いサーバーの応答）は入れない（受け取った時刻で代えると新しく見えすぎる）。
+  // そのような系列があることは brief.priceFetch.unknown が画面に出す。
   const oldestFetchedAt = useMemo(() => {
     const times: number[] = [];
     for (const t of heldTickers) {
-      const f = held.data[t]?.fetchedAt;
-      if (f !== undefined) times.push(f);
+      const f = finiteOrNull(data[t]?.sourceFetchedAt);
+      if (f !== null) times.push(f);
     }
-    for (const e of bench.entries.values()) if (e.fetchedAt !== undefined) times.push(e.fetchedAt);
-    if (stocksState && stocksState.key === stocksKey && Number.isFinite(stocksState.fetchedAt)) times.push(stocksState.fetchedAt);
+    for (const e of [vixEntry, kreEntry]) {
+      const f = finiteOrNull(e?.sourceFetchedAt);
+      if (f !== null) times.push(f);
+    }
+    for (const s of Object.values(stocks)) {
+      const f = finiteOrNull(s.sourceFetchedAt);
+      if (f !== null) times.push(f);
+    }
     return times.length > 0 ? Math.min(...times) : null;
-  }, [heldTickers, held.data, bench.entries, stocksState, stocksKey]);
+  }, [heldTickers, data, vixEntry, kreEntry, stocks]);
+
+  // 取得層で最終行の終値を補った系列（dataQuality.filledLastClose）。CLAUDE.md「手を入れたことは画面に開示する」。
+  const lastCloseFills = useMemo(() => {
+    const out: { series: string; time: string; close: number }[] = [];
+    const add = (series: string, f: { time: string; close: number } | undefined) => { if (f) out.push({ series, time: f.time, close: f.close }); };
+    for (const t of heldTickers) add(t, data[t]?.dataQuality?.filledLastClose);
+    add("^VIX", vixEntry?.dataQuality?.filledLastClose);
+    add("KRE", kreEntry?.dataQuality?.filledLastClose);
+    return out;
+  }, [heldTickers, data, vixEntry, kreEntry]);
 
   // 狙いが揃うまでは保有だけで計算する（狙いは判定に入らない。揃ったら足して計算し直す）。
   const computeHoldings = useMemo(() => (targetsDone ? holdings : holdings.filter((h) => h.kind === "held")), [targetsDone, holdings]);
@@ -380,7 +537,11 @@ export function useTodayBrief(): TodayBriefState {
   const computed = useMemo(() => {
     if (!ready) return null;
     const prices: Record<string, PricePoint[]> = {};
-    for (const h of computeHoldings) prices[h.ticker] = data[h.ticker]?.prices ?? [];
+    const priceFetchedAt: Record<string, number | null> = {};
+    for (const h of computeHoldings) {
+      prices[h.ticker] = data[h.ticker]?.prices ?? [];
+      priceFetchedAt[h.ticker] = finiteOrNull(data[h.ticker]?.sourceFetchedAt);
+    }
     const now = new Date();
     const t0 = performance.now();
     const brief = computeTodayBrief({
@@ -396,11 +557,68 @@ export function useTodayBrief(): TodayBriefState {
       records,
       recordsError,
       stocks,
+      sourceFetchedAt: { prices: priceFetchedAt, vix: finiteOrNull(vixEntry?.sourceFetchedAt), kre: finiteOrNull(kreEntry?.sourceFetchedAt) },
+      // 休場の証人。^GSPC が未取得・失敗なら空（計算層は休場とみなさない）。
+      gspc: gspcEntry?.prices ?? [],
+      gspcError,
+      pendingLastBar: { "^VIX": vixEntry?.pendingLastBar?.time ?? null, KRE: kreEntry?.pendingLastBar?.time ?? null, "^GSPC": gspcEntry?.pendingLastBar?.time ?? null },
+      lastCloseFills,
     });
     return { brief, now, ms: performance.now() - t0 };
-  }, [ready, computeHoldings, data, cashRead, fetchErrors, vix, kre, benchmarkError, baseline, records, recordsError, stocks]);
+  }, [ready, computeHoldings, data, cashRead, fetchErrors, vix, kre, vixEntry, kreEntry, gspcEntry, gspcError, lastCloseFills, benchmarkError, baseline, records, recordsError, stocks]);
 
-  const brief = computed?.brief ?? null;
+  // ── 「確定前に取得された行」と取得時刻の分からない系列を、`/api/stock?fresh=1` で1回だけ取り直す（§8.4） ──
+  // 取り直すまで判定を見せない（場中の値で出した「変更なし」を一瞬でも見せないため）。取り直しても確定前なら、
+  // 計算層が理由（「◯◯ の価格は確定前に取得されたもの」）を出したまま止まる。reload で鍵を捨てて、もう1回だけ試す。
+  const attemptedSet = useMemo(() => new Set(fresh.attempted), [fresh.attempted]);
+  const toRefetch = useMemo(() => refetchTargets(computed?.brief.priceFetch, attemptedSet), [computed, attemptedSet]);
+  const refetchKeyList = toRefetch.map(refetchKey).join("|");
+  useEffect(() => {
+    if (toRefetch.length === 0) return;
+    const nonce = refreshNonce;
+    const keys = toRefetch.map(refetchKey);
+    queueMicrotask(() => {
+      setFresh((prev) => {
+        const base = prev.nonce === nonce ? prev : freshEmpty(nonce);
+        return { ...base, attempted: [...base.attempted, ...keys], inFlight: base.inFlight + toRefetch.length };
+      });
+      for (const r of toRefetch) {
+        void (async () => {
+          let patch: Partial<Pick<FreshState, "held" | "bench" | "stocks">> = {};
+          if (r.role === "held") {
+            const s = await fetchStockFresh(r.series);
+            // 取り直しに失敗したら元の値のまま（計算層が理由を出す）。失敗の値で上書きしない。
+            if (!s.error && s.prices.length > 0) patch = { held: { [r.series]: s } };
+          } else if (r.role === "benchmark") {
+            try {
+              patch = { bench: { [r.series]: await fetchBenchmarkPrices(r.series, { fresh: true }) } };
+            } catch {
+              // 元の値のまま
+            }
+          } else if (r.role === "record") {
+            const s = await fetchStockData(r.series, true);
+            if (s) patch = { stocks: { [r.series]: s } };
+          }
+          setFresh((prev) => {
+            if (prev.nonce !== nonce) return prev;
+            return {
+              ...prev,
+              inFlight: Math.max(0, prev.inFlight - 1),
+              held: { ...prev.held, ...patch.held },
+              bench: { ...prev.bench, ...patch.bench },
+              stocks: { ...prev.stocks, ...patch.stocks },
+            };
+          });
+        })();
+      }
+    });
+    // toRefetch は refetchKeyList が同じなら同じ中身
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refetchKeyList, refreshNonce]);
+  const refetching = toRefetch.length > 0 || fresh.inFlight > 0;
+
+  const brief = refetching ? null : computed?.brief ?? null;
+  if (refetching) pending.push("確定前に取得された価格の取り直し");
 
   const acknowledge = useCallback(
     (action: "none" | "changed", note: string, opts?: AckOptions): AckResult => {
@@ -424,6 +642,9 @@ export function useTodayBrief(): TodayBriefState {
       setBaselineRead({ value: saved, error: null });
       const trimmed = note.trim();
       const entry: TodayLogEntry = {
+        // T4: サーバーへ送る確認と同じ id。旧い履歴の取り込みで重複させないため。
+        // randomUUID の無い環境（非セキュアな接続）では id を付けない（「確認した」自体は止めない）。
+        ...(typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? { id: crypto.randomUUID() } : {}),
         ackAt: saved.ackAt,
         decisionDate: brief.snapshot.decisionDate,
         verdict: brief.verdict,
@@ -432,13 +653,35 @@ export function useTodayBrief(): TodayBriefState {
         ...(trimmed ? { note: trimmed } : {}),
       };
       const changedTickers = [...new Set(brief.changes.flatMap((c) => ("ticker" in c ? [c.ticker] : [])))];
+      // サーバーへ送る（T4）。基準は保存済みなので、ここでの失敗は「確認した」を失敗にしない。
+      // store は先に端末の bucket に書いてから送る。503・オフラインなら端末に残り、次に開いたときに再送する。
+      const ackStore = ackStoreRef.current;
+      if (ackStore) {
+        ackStore
+          .create(entry, { briefVersion: saved.briefVersion, provisional: brief.provisional !== null })
+          .then((s) => {
+            setAckNote(null);
+            setAckLog(ackView(s));
+          })
+          .catch((e: unknown) => {
+            if (isTodayAckWrittenError(e)) {
+              // 端末の保存には書けている（例: 送信の途中で所有者が変わった）。読み直して件数に入れる。
+              setAckNote(`今回の確認は端末に保存しましたが、送信を中断しました（${errorText(e, "理由不明")}）。次に開いたときに送ります。`);
+              setAckNonce((n) => n + 1);
+            } else {
+              setAckNote(`今回の確認は記録サーバー用の端末保存に書けず、下の件数に入っていません（この端末の旧い履歴には残ります）。理由: ${errorText(e, "不明")}`);
+            }
+          });
+      } else {
+        setAckNote("確認の履歴の保存先を開けていないため、今回の確認は下の件数に入っていません（この端末の旧い履歴にだけ残ります）。");
+      }
       try {
         setLogRead({ value: appendLog(entry), error: null });
       } catch (e) {
         setLogRead(readLog());
-        return { ok: true, ackAt: saved.ackAt, changedTickers, warning: `基準は保存しましたが、確認の履歴に追記できませんでした。${errorText(e, "")}` };
+        return { ok: true, ackAt: saved.ackAt, changedTickers, warning: `基準は保存しましたが、確認の履歴に追記できませんでした。${errorText(e, "")}`, baseline: saved };
       }
-      return { ok: true, ackAt: saved.ackAt, changedTickers, warning: null };
+      return { ok: true, ackAt: saved.ackAt, changedTickers, warning: null, baseline: saved };
     },
     [brief],
   );
@@ -496,6 +739,7 @@ export function useTodayBrief(): TodayBriefState {
     watchlistCount: watchlist.length,
     duplicateTickers: duplicates,
     holdings,
+    lastCloseByTicker,
     brief,
     computedAt: computed?.now ?? null,
     computeMs: computed?.ms ?? null,
@@ -506,6 +750,7 @@ export function useTodayBrief(): TodayBriefState {
     cashError: cashRead.error,
     log: logRead.value,
     logError: logRead.error,
+    ackLog,
     records,
     recordsError,
     recordsConfirmedIds,

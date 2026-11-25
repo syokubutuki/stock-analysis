@@ -35,6 +35,11 @@ export interface CachedPrices {
   dataQuality?: PriceSanityReport;
   /** 価格の通貨（/api/stock の StockData.currency）。この欄を足す前に保存した項目には無い。 */
   currency?: string;
+  /**
+   * サーバーが配信元から取得した時刻（/api/stock の StockData.sourceFetchedAt・epoch ms）。
+   * fetchedAt（この端末に保存した時刻）とは別物。この欄を足す前に保存した項目・旧いサーバーの応答には無い。
+   */
+  sourceFetchedAt?: number;
 }
 
 /** TTL とサニタイザ版の両方を満たすエントリだけを有効とみなす。 */
@@ -125,7 +130,8 @@ export async function putCached(
   name: string,
   prices: PricePoint[],
   dataQuality?: PriceSanityReport,
-  currency?: string
+  currency?: string,
+  sourceFetchedAt?: number
 ): Promise<void> {
   if (!prices || prices.length === 0) return;
   const db = await openDb();
@@ -137,6 +143,7 @@ export async function putCached(
         ticker, name, prices, fetchedAt: Date.now(),
         sanitizerVersion: SANITIZER_VERSION, pricePayloadVersion: PRICE_PAYLOAD_VERSION, dataQuality,
         ...(currency ? { currency } : {}),
+        ...(typeof sourceFetchedAt === "number" && Number.isFinite(sourceFetchedAt) ? { sourceFetchedAt } : {}),
       } as CachedPrices);
       tx.oncomplete = () => { resolve(); db.close(); };
       tx.onerror = () => { resolve(); db.close(); };

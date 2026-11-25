@@ -2,7 +2,9 @@
 
 // 判定ヘッダー（設計書 §4.2）。判定は計算層の verdict をそのまま出す。ここで判定し直さない。
 
+import { zonedNow } from "../../lib/today-brief";
 import { US_STALE_REASON } from "../../lib/today-brief";
+import { describeFilledLastClose } from "../../lib/price-sanity";
 import type { TodayBaseline, TodayBrief } from "../../lib/today-types";
 import type { TodayDuplicateTicker } from "../../hooks/useTodayBrief";
 import { PARTIAL_LABELS, formatJst, formatJstTime, formatMonthDay } from "./todayLabels";
@@ -38,6 +40,8 @@ function recheckHint(reasons: readonly string[]): string[] {
 }
 
 export default function TodayVerdictHeader({ brief, baseline, baselineError, onReload, now, oldestFetchedAt = null, duplicateTickers = [] }: TodayVerdictHeaderProps) {
+  // 判断日が東京の今日なら「次の立会日」とは書かない（立会の最中に「次」と出るのを避ける）。
+  const decisionIsToday = !!now && !!brief.decisionDate && zonedNow(now, "Asia/Tokyo").date === brief.decisionDate;
   const partialNames = [...new Set(brief.partial.map((p) => PARTIAL_LABELS[p.item]))];
   const partialSuffix = partialNames.length > 0 ? `（一部未判定: ${partialNames.join("・")}）` : "";
   const prov = brief.provisional;
@@ -89,7 +93,7 @@ export default function TodayVerdictHeader({ brief, baseline, baselineError, onR
           <dt className="text-slate-500">判断日</dt>
           <dd className="font-semibold text-slate-900">
             {brief.decisionDate ?? "—"}
-            <span className="ml-1 font-normal text-slate-500">{prov ? "（今日の寄りに適用済みの状態）" : "（次の立会日）"}</span>
+            <span className="ml-1 font-normal text-slate-500">{prov ? "（今日の寄りに適用済みの状態）" : decisionIsToday ? "（今日の立会日）" : "（次の立会日）"}</span>
           </dd>
         </div>
         <div className="flex flex-wrap gap-x-2">
@@ -116,6 +120,26 @@ export default function TodayVerdictHeader({ brief, baseline, baselineError, onR
           米国は {formatMonthDay(brief.usClosedAssumed.date)} を休場とみなし、最新の米国の値で判定しています（その日の行がありません）。
         </p>
       )}
+      {brief.verdict !== "undetermined" && (brief.priceFetch?.preSettle.length ?? 0) > 0 && (
+        <p data-pre-settle className="text-xs text-amber-800 break-words">
+          確定前に取得された行を使っていません:{" "}
+          {brief.priceFetch!.preSettle.map((p) => `${p.series}（${formatMonthDay(p.date)}）`).join("・")}。再読み込みで取り直せます。
+        </p>
+      )}
+      {(brief.priceFetch?.filledLastClose ?? []).map((f) => (
+        <p key={`fill-${f.series}-${f.time}`} data-filled-close className="text-xs text-sky-800 break-words">
+          データ品質: {describeFilledLastClose(f, f.series)}。
+        </p>
+      ))}
+      {(() => {
+        const unknown = (brief.priceFetch?.unknown ?? []).filter((u) => u.role !== "target");
+        return unknown.length > 0 ? (
+          <p data-fetch-unknown className="text-xs text-slate-600 break-words">
+            配信元からの取得時刻が分からない価格があります（{unknown.map((u) => u.series).join("・")}。旧い端末のキャッシュなど）。
+            これらは時計の上で確定した行を、そのまま確定した終値として使っています。取引時間中に取得された値が混じっていても見分けられません。
+          </p>
+        ) : null;
+      })()}
       {brief.decisionDateDiffers && (
         <p className="text-xs text-amber-800">銘柄によって判断日が異なります（東証と海外・投信の暦、またはデータ最終日の違い）。銘柄ごとの日付は /portfolio の退避規則（横断）で確認してください。</p>
       )}

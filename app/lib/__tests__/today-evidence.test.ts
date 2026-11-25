@@ -6,13 +6,14 @@ import {
   badDayEvidence,
   badMonthEvidence,
   corrStageEvidence,
+  crisis2008Evidence,
   hiddenLeverageEvidence,
   maxDrawdownEvidence,
   stressBadDayEvidence,
   todayEvidenceCatalog,
   volStageEvidence,
 } from "../today-evidence";
-import type { TodayRisk } from "../today-types";
+import type { TodayCrisis, TodayRisk } from "../today-types";
 
 const risk = (over: Partial<TodayRisk> = {}): TodayRisk => ({
   mode: "actual",
@@ -23,6 +24,7 @@ const risk = (over: Partial<TodayRisk> = {}): TodayRisk => ({
   excludedNoPrice: [],
   hasMargin: false,
   tickers: ["8306.T", "8316.T"],
+  weights: { "8306.T": 0.5, "8316.T": 0.5 },
   commonStart: "2016-11-24",
   commonEnd: "2026-11-20",
   commonDays: 2440,
@@ -42,6 +44,20 @@ const risk = (over: Partial<TodayRisk> = {}): TodayRisk => ({
   ...over,
 });
 
+const CRISIS_OK: TodayCrisis = {
+  status: "ok",
+  pct: 62.5,
+  yen: 1_875_000,
+  peak: "2007-02-26",
+  trough: "2009-03-10",
+  windowStart: "2007-01-01",
+  windowEnd: "2009-12-31",
+  commonStart: "2007-01-04",
+  days: 727,
+  tickers: ["8306.T", "8316.T"],
+  missing: [],
+};
+
 const all = (): [string, AnalysisEvidence][] => [
   ["derisk", DERISK_EVIDENCE],
   ["vol-stage", volStageEvidence(risk())],
@@ -54,6 +70,8 @@ const all = (): [string, AnalysisEvidence][] => [
   ["max-drawdown(virtual)", maxDrawdownEvidence(risk({ mode: "virtual", excludedNoShares: ["7203.T"], hasMargin: true, commonStart: null }))],
   ["stress-bad-day", stressBadDayEvidence(risk())],
   ["hidden-leverage", hiddenLeverageEvidence(risk())],
+  ["crisis-2008(ok)", crisis2008Evidence(CRISIS_OK, risk())],
+  ["crisis-2008(unavailable)", crisis2008Evidence({ ...CRISIS_OK, status: "unavailable", pct: null, yen: null, peak: null, trough: null, commonStart: null, days: null })],
 ];
 
 const texts = (e: AnalysisEvidence): string[] => [
@@ -142,6 +160,21 @@ test("根拠: 危機時相関の悪い日は、同じ正規近似の全期間相
   const e = stressBadDayEvidence(risk());
   assert.match(e.statement, /全期間の相関 → 危機時の相関/);
   assert.ok(e.limitations.some((s) => s.includes("履歴の「悪い日」") && s.includes("直接は比べない")));
+});
+
+test("根拠: 2008年型は記述統計で、5つの限界（仮定・1回・生き残り・調整後終値・前身）が入る", () => {
+  const e = crisis2008Evidence(CRISIS_OK, risk({ mode: "virtual" }));
+  assert.equal(e.method, "descriptive");
+  assert.equal(e.performance, undefined);
+  const has = (...parts: string[]) => e.limitations.some((s) => parts.every((p) => s.includes(p)));
+  assert.ok(has("仮定の値", "実績ではない"));
+  assert.ok(has("1回の出来事"));
+  assert.ok(has("生き残り"));
+  assert.ok(has("調整後終値"));
+  assert.ok(has("前身"));
+  assert.ok(has("仮想100万円"), "円の注記も付く");
+  assert.deepEqual(e.period, { start: "2007-01-04", end: "2009-12-31" });
+  assert.equal(e.sample?.count, 727);
 });
 
 test("根拠: 一覧は risk が無ければ円の項目を含まない", () => {

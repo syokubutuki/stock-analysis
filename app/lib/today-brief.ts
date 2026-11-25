@@ -30,6 +30,8 @@ import {
   type TodayHolding,
   type TodayInput,
   type TodayPartial,
+  type TodayPriceFetch,
+  type TodayPriceRole,
   type TodayRisk,
   type TodayRiskItem,
   type TodayRiskUnavailable,
@@ -113,12 +115,43 @@ export function zonedNow(now: Date, timeZone: "Asia/Tokyo" | "America/New_York")
  *   fund: 東京の日付が d 以後（基準価額は出た時点で確定。日付の先送りだけ捨てる）
  *   ny  : ニューヨークの日付が d より後、または d と同じでニューヨークの時刻が 16:15 以降
  */
-export function settledRows(prices: readonly PricePoint[] | undefined, clock: PriceClock, now: Date): PricePoint[] {
+export function settledRows(prices: readonly PricePoint[] | undefined, clock: PriceClock, now: Date, fetchedAt?: number | null): PricePoint[] {
   if (!prices) return [];
-  const tz = clock === "ny" ? zonedNow(now, "America/New_York") : zonedNow(now, "Asia/Tokyo");
   const settledAt = clock === "tse" ? TSE_SETTLED_AT : clock === "ny" ? NY_SETTLED_AT : null;
-  const ok = (d: string) => d < tz.date || (d === tz.date && (settledAt === null || tz.time >= settledAt));
-  return sortByTime(prices.filter((p) => ok(p.time)));
+  const okAt = (at: Date) => {
+    const tz = clock === "ny" ? zonedNow(at, "America/New_York") : zonedNow(at, "Asia/Tokyo");
+    return (d: string) => d < tz.date || (d === tz.date && (settledAt === null || tz.time >= settledAt));
+  };
+  const okNow = okAt(now);
+  // 取得時刻が分かれば、その時刻でも確定していた行だけ（＝確定時刻より後に取得された行）。
+  // 配信元は取引時間中の当日足を返すので、時計の上で確定していても、場中に取った値は終値ではない。
+  const okFetched = typeof fetchedAt === "number" && Number.isFinite(fetchedAt) ? okAt(new Date(fetchedAt)) : null;
+  return sortByTime(prices.filter((p) => okNow(p.time) && (okFetched === null || okFetched(p.time))));
+}
+
+/** 取り直しの対象を表す鍵（`role:series`）。 */
+export const refetchKey = (r: { series: string; role: TodayPriceRole }) => `${r.role}:${r.series}`;
+
+/**
+ * 端末が `/api/stock?fresh=1` で取り直す系列（§8.4）。確定前に取得された行があった系列と、取得時刻の分からない系列のうち、
+ * 判定に使うもの（保有・参照系列・記録のある銘柄）だけ。狙い銘柄は判定に入らないので取り直さない（配信元への負荷）。
+ * attempted（この読み込みで既に取り直した鍵）は除く。取り直しても確定前なら、理由を出したまま止まる（無限に繰り返さない）。
+ */
+export function refetchTargets(priceFetch: TodayPriceFetch | undefined, attempted: ReadonlySet<string>): { series: string; role: TodayPriceRole }[] {
+  if (!priceFetch) return [];
+  const out = new Map<string, { series: string; role: TodayPriceRole }>();
+  for (const r of [...priceFetch.preSettle, ...priceFetch.unknown]) {
+    if (r.role === "target") continue;
+    const k = refetchKey(r);
+    if (!attempted.has(k) && !out.has(k)) out.set(k, { series: r.series, role: r.role });
+  }
+  return [...out.values()];
+}
+
+/** 確定前に取得された行の文言（§8.4）。US_STALE_REASON（6〜7時以降に更新）とは別の事実なので混ぜない。 */
+export function preSettleReason(row: { series: string; date: string; fetchedAt: number }): string {
+  const t = zonedNow(new Date(row.fetchedAt), "Asia/Tokyo");
+  return `${row.series} の価格は確定前に取得されたものです（${row.date} の行を日本時間 ${t.date.slice(5)} ${t.time} に取得。取引時間中の値なので判定に使っていません）。再読み込みで取り直してください`;
 }
 
 /** その規則での「今日」（鮮度の比較に使う）。東証・投信は東京、それ以外はニューヨーク。 */
@@ -463,6 +496,8 @@ function computeRisk(held: TodayHolding[], prices: Record<string, PricePoint[]>,
     excludedNoPrice,
     hasMargin,
     tickers: used.map((h) => h.ticker),
+    // 構成比（評価額比）。整列できたときは下で aligned.tickers の順の w と同じ値になる（used と同じ銘柄の集合）。
+    weights: Object.fromEntries(used.map((h) => [h.ticker, mv[h.ticker] / equityYen])),
     commonStart: null,
     commonEnd: null,
     commonDays: 0,
@@ -543,6 +578,7 @@ function computeRisk(held: TodayHolding[], prices: Record<string, PricePoint[]>,
     unavailable: null,
     risk: {
       ...base,
+      weights: Object.fromEntries(aligned.tickers.map((t, i) => [t, w[i]])),
       commonStart: aligned.dates[0],
       commonEnd: aligned.dates[T - 1],
       commonDays: T,
@@ -751,7 +787,7 @@ function weekdaysBetween(from: string, to: string): string[] {
  *   ③ ニューヨークの時刻が d* の NY_SETTLED_AT ＋ US_CLOSED_GRACE_MINUTES を過ぎている
  * 日本だけが休場だった日（米国の行はある）をまたいでも、その行は usAsOf に入るので usStale にならず、ここは通らない。
  */
-function assumeUsClosed(pass1: DeriskCrossResult, prices: Record<string, PricePoint[]>, now: Date): string | null {
+function assumeUsClosed(pass1: DeriskCrossResult, prices: Record<string, PricePoint[]>, now: Date, witness: UsWitness): UsClosedCheck {
   const ny = zonedNow(now, "America/New_York");
   const cutoff = addMinutes(NY_SETTLED_AT, US_CLOSED_GRACE_MINUTES);
   let latest: string | null = null;
@@ -764,9 +800,37 @@ function assumeUsClosed(pass1: DeriskCrossResult, prices: Record<string, PricePo
     if (missing.length === 0 || missing.length > US_CLOSED_MAX_DAYS) return null; // ②
     const passed = cutoff.nextDay ? ny.date > L : ny.date > L || (ny.date === L && ny.time >= cutoff.time);
     if (!passed) return null; // ③
+    // ④ 証人: KRE の行が無い日でも、足があって終値だけが未配信、または ^GSPC にその日の行があれば立会日。
+    //    証人（^GSPC）が取れていなければ休場とは言わない。
+    for (const m of missing) {
+      if (witness.krePending === m || witness.gspcPending === m || witness.gspcDates?.has(m)) {
+        return { notClosed: `KRE の ${monthDay(m)} の終値がまだ配信されていません（米国は立会日です）` };
+      }
+      if (witness.gspcDates === null) {
+        return { notClosed: `米国の立会日を確かめる ^GSPC を取得できないため、KRE に ${monthDay(m)} の行が無いことを休場とはみなしません${witness.gspcError ? `（${witness.gspcError}）` : ""}` };
+      }
+    }
     if (latest === null || L > latest) latest = L;
   }
-  return latest;
+  return latest === null ? null : { date: latest };
+}
+
+/** 休場とみなすかの結果。null は条件①〜③を満たさない（従来どおり米国終値が未確定として扱う）。 */
+type UsClosedCheck = { date: string } | { notClosed: string } | null;
+
+/** 米国の休場とみなすときの証人（§8.4）。 */
+interface UsWitness {
+  /** ^GSPC の行の日付。取得できていなければ null（証人が居ない）。 */
+  gspcDates: Set<string> | null;
+  gspcError: string | null;
+  /** 足はあるが終値が未配信の日付（StockData.pendingLastBar）。 */
+  krePending: string | null;
+  gspcPending: string | null;
+}
+
+/** "2026-11-24" → "11月24日"。 */
+function monthDay(d: string): string {
+  return `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`;
 }
 
 // ───────────────────────── 本体 ─────────────────────────
@@ -776,12 +840,47 @@ export function computeTodayBrief(input: TodayInput): TodayBrief {
   const today = zonedNow(now, "Asia/Tokyo").date;
 
   // ── A: 確定していない足を捨てる（狙い銘柄・参照系列・点検用の StockData も同じ規則） ──
+  // 取得時刻が分かる系列は、確定時刻より後に取得された行だけを使う（§8.4「確定前に取得された行」）。
+  // 分からない系列は従来どおり時計だけで判定し、priceFetch.unknown に出す（端末は1回取り直す）。
+  const fa = input.sourceFetchedAt;
+  const priceFetch: TodayPriceFetch = { preSettle: [], unknown: [] };
+  const settle = (series: string, role: TodayPriceRole, rows: readonly PricePoint[] | undefined, clock: PriceClock, fetchedAt: number | null | undefined): PricePoint[] => {
+    const byClock = settledRows(rows, clock, now);
+    if (typeof fetchedAt !== "number" || !Number.isFinite(fetchedAt)) {
+      if (byClock.length > 0) priceFetch.unknown.push({ series, role });
+      return byClock;
+    }
+    const out = settledRows(byClock, clock, now, fetchedAt);
+    if (out.length < byClock.length) priceFetch.preSettle.push({ series, role, date: byClock[byClock.length - 1].time, fetchedAt });
+    return out;
+  };
   const prices1: Record<string, PricePoint[]> = {};
-  for (const h of input.holdings) prices1[h.ticker] = settledRows(input.prices[h.ticker], priceClock(h.ticker), now);
-  const vix = settledRows(input.vix, "ny", now);
-  const kre = settledRows(input.kre, "ny", now);
+  for (const h of input.holdings) prices1[h.ticker] = settle(h.ticker, h.kind, input.prices[h.ticker], priceClock(h.ticker), fa?.prices[h.ticker]);
+  const vix = settle("^VIX", "benchmark", input.vix, "ny", fa?.vix);
+  const kre = settle("KRE", "benchmark", input.kre, "ny", fa?.kre);
   const stocks1: Record<string, StockData> = {};
-  for (const [t, s] of Object.entries(input.stocks)) stocks1[t] = { ...s, prices: settledRows(s.prices, priceClock(t), now) };
+  for (const [t, s] of Object.entries(input.stocks)) {
+    stocks1[t] = { ...s, prices: settle(t, "record", s.prices, priceClock(t), s.sourceFetchedAt ?? fa?.prices[t]) };
+  }
+  // 参照系列に確定前の行があった＝その日の米国の行は存在する（休場ではない）。行を取り直すまで米国終値は無いものとし、
+  // 休場とみなす経路にも、今日の寄りへの退避（「6〜7時以降に更新」）にも入れない。どちらも事実と違う理由になる。
+  const usPreSettle = priceFetch.preSettle.filter((p) => p.role === "benchmark");
+  const heldPreSettle = new Map(priceFetch.preSettle.filter((p) => p.role === "held").map((p) => [p.series, p]));
+  if (input.lastCloseFills && input.lastCloseFills.length > 0) priceFetch.filledLastClose = input.lastCloseFills.map((f) => ({ ...f }));
+  // 休場の証人（§8.4）。^GSPC は行の有無だけを見る（確定前の取得の行でも、その日が立会日だったことは分かる）。
+  // ニューヨークの今日より先の日付は as-of の再現のために除く。
+  const nyToday = zonedNow(now, "America/New_York").date;
+  const gspcOk = !input.gspcError && (input.gspc?.length ?? 0) > 0;
+  const pendingOf = (k: "KRE" | "^GSPC") => {
+    const d = input.pendingLastBar?.[k];
+    return typeof d === "string" && d <= nyToday ? d : null;
+  };
+  const witness: UsWitness = {
+    gspcDates: gspcOk ? new Set(input.gspc!.map((p) => p.time).filter((d) => d <= nyToday)) : null,
+    gspcError: input.gspcError ?? (input.gspc === undefined ? null : gspcOk ? null : "行がありません"),
+    krePending: pendingOf("KRE"),
+    gspcPending: pendingOf("^GSPC"),
+  };
 
   const held = input.holdings.filter((h) => h.kind === "held");
   const heldTickers = held.map((h) => h.ticker);
@@ -806,11 +905,19 @@ export function computeTodayBrief(input: TodayInput): TodayBrief {
   let usStaleUnresolved = false;
   // 米国の休場日の翌朝は、待っても米国の行は来ない。休場とみなせれば退避せず、最新の米国行のまま次の立会日の状態を採る。
   // 鮮度を満たさない（全系列が古い）ときは休場とみなさない。価格が古い方の判定を先に効かせるため。
-  const closedDate = pass1 && heldRows(pass1).some((r) => r.state?.usStale) && staleHeldRows(pass1, now).length === 0
-    ? assumeUsClosed(pass1, prices1, now)
+  // 休場とみなさない理由（KRE の足はある・^GSPC に行がある・証人が取れない）。US_STALE_REASON には合流させない。
+  let usNotClosedReason: string | null = null;
+  const closed1 = pass1 && usPreSettle.length === 0 && heldRows(pass1).some((r) => r.state?.usStale) && staleHeldRows(pass1, now).length === 0
+    ? assumeUsClosed(pass1, prices1, now, witness)
     : null;
-  if (closedDate !== null) {
-    usClosedAssumed = { date: closedDate };
+  if (closed1 !== null && "date" in closed1) {
+    usClosedAssumed = { date: closed1.date };
+  } else if (closed1 !== null) {
+    // 引けから90分を過ぎても KRE の終値が無いが、立会日だった。待っても「6〜7時」に来るとは限らないので、実態を書いて止める。
+    usNotClosedReason = closed1.notClosed;
+    usStaleUnresolved = true;
+  } else if (usPreSettle.length > 0 && heldRows(pass1).some((r) => r.state?.usStale)) {
+    usStaleUnresolved = true;
   } else if (heldRows(pass1).some((r) => r.state?.usStale)) {
     // usStale になった行（保有・狙い・外貨建てを問わない）だけ最終行を捨てる。判断日がその最終行の日になり、
     // 必要な米国終値はその前の立会日の分で足りる。行の新しい銘柄（投信の基準価額の遅れ等）は捨てない。
@@ -829,7 +936,9 @@ export function computeTodayBrief(input: TodayInput): TodayBrief {
     // （例: Labor Day 翌日の東京 16:00）は、退避先の判断日に要る米国の行が休場で無いので、ここで救う。
     const fresh2 = pass2 !== null && staleHeldRows(pass2, now).length === 0;
     const stale2 = heldRows(pass2).some((r) => r.state?.usStale);
-    const closed2 = fresh2 && stale2 ? assumeUsClosed(pass2!, prices2, now) : null;
+    const check2 = fresh2 && stale2 ? assumeUsClosed(pass2!, prices2, now, witness) : null;
+    const closed2 = check2 !== null && "date" in check2 ? check2.date : null;
+    if (check2 !== null && "notClosed" in check2) usNotClosedReason = check2.notClosed;
     if (fresh2 && (!stale2 || closed2 !== null)) {
       derisk = pass2;
       prices = prices2;
@@ -855,10 +964,18 @@ export function computeTodayBrief(input: TodayInput): TodayBrief {
     if (!row.isNext) undeterminedReasons.push(`${h.ticker}: 次の立会日の退避規則の状態が出ません（4指標が揃いません。${row.state.time} の状態のみ）`);
   }
   // 米国終値の新旧は保有行の usStale で決める（狙い銘柄や行の並びに左右されない）。退避しても解けなければ判定不能。
-  if (usStaleUnresolved) undeterminedReasons.push(US_STALE_REASON);
+  // 参照系列に確定前の行があったときは、米国終値が無い理由はそれ（時計の上ではもう確定している）。
+  if (usStaleUnresolved) {
+    if (usPreSettle.length > 0) for (const p of usPreSettle) undeterminedReasons.push(preSettleReason(p));
+    else if (usNotClosedReason !== null) undeterminedReasons.push(usNotClosedReason);
+    else undeterminedReasons.push(US_STALE_REASON);
+  }
   // 鮮度: 保有行の判断日が、その規則での今日より前なら価格が古い（キャッシュ・配信の遅れ）。週末・祝日は
   // 判断日が次の立会日（月曜など）になるので古いとは判定しない。
+  // その銘柄の最終行を「確定前の取得」で捨てたために古くなったのなら、理由はそちらを書く。
   for (const s of staleHeldRows(derisk, now)) {
+    const pre = heldPreSettle.get(s.ticker);
+    if (pre) { undeterminedReasons.push(preSettleReason(pre)); continue; }
     const last = prices[s.ticker].at(-1)?.time ?? "—";
     undeterminedReasons.push(`価格が古い: ${s.ticker}・最終行 ${last}（判断日 ${s.decision} が今日より前）`);
   }
@@ -939,5 +1056,6 @@ export function computeTodayBrief(input: TodayInput): TodayBrief {
     riskUnavailable: rc.unavailable,
     theses,
     snapshot,
+    priceFetch,
   };
 }

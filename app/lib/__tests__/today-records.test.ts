@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { aggregateDecisionEvaluations, evaluateDecisionRecord } from "../decision-evaluation";
 import { decisionReceipt, type DecisionRecord } from "../decision-records";
 import { chartDailyTiming } from "../stock-daily-timing";
-import { brierText, coverageText, evaluationTickers, summarizeTodayEvaluations, summarizeTodayLog } from "../today-records";
-import type { TodayLogEntry } from "../today-types";
+import { brierText, coverageText, evaluationTickers, summarizeTodayAcks, summarizeTodayEvaluations, summarizeTodayLog, todayAckKind } from "../today-records";
+import type { TodayAckRecord, TodayLogEntry } from "../today-types";
 import { recordFixture } from "./helpers/decision-record";
 
 const freeze = new Date("2026-06-07T23:30:00.000Z"), now = new Date("2026-06-10T05:00:00.000Z");
@@ -92,4 +92,29 @@ test("評価に要る銘柄: 見送り・保有外を含めて重複なく昇順
   const a = fixture(2, 0).record, b = fixture(2, 0).record;
   b.input.frozen.context = { ...b.input.frozen.context, ticker: "6758.T" };
   assert.deepEqual(evaluationTickers([a, b, a]), ["6758.T", "7203.T"]);
+});
+
+test("確認の履歴（T4）: サーバー受付・端末から取り込み・未送信の3区分で数え、区分をまたいで足さない", () => {
+  const ack = (at: string, kind: "server-online" | "local-import" | null, over: Partial<TodayLogEntry> = {}): TodayAckRecord => {
+    const id = crypto.randomUUID();
+    return {
+      input: { id, clientAckAt: at, briefVersion: 2, provisional: false, entry: entry({ id, ackAt: at, ...over }), origin: kind === "local-import" ? "local-created" : "online" },
+      receipt: kind === null ? null : { serverAckedAt: "2026-11-24T00:00:00.000Z", serverDate: "2026-11-24", origin: kind },
+    };
+  };
+  const records = [
+    ack("2026-11-01T00:00:00.000Z", "server-online", { action: "changed", verdict: "review" }),
+    ack("2026-11-02T00:00:00.000Z", "server-online"),
+    ack("2026-10-01T00:00:00.000Z", "local-import", { action: "changed" }),
+    ack("2026-11-05T00:00:00.000Z", null, { verdict: "review" }),
+  ];
+  const s = summarizeTodayAcks(records, 2);
+  assert.equal(s.total, 4);
+  assert.deepEqual(s.serverOnline, { count: 2, reviewCount: 1, changedCount: 1 });
+  assert.deepEqual(s.localImport, { count: 1, reviewCount: 0, changedCount: 1 });
+  assert.deepEqual(s.unsent, { count: 1, reviewCount: 1, changedCount: 0 });
+  assert.deepEqual(s.recent.map((r) => r.input.clientAckAt), ["2026-11-05T00:00:00.000Z", "2026-11-02T00:00:00.000Z"]);
+  assert.deepEqual(records.map(todayAckKind), ["server-online", "server-online", "local-import", "unsent"]);
+  const zero = { count: 0, reviewCount: 0, changedCount: 0 };
+  assert.deepEqual(summarizeTodayAcks([]), { total: 0, serverOnline: zero, localImport: zero, unsent: zero, recent: [] });
 });

@@ -28,6 +28,10 @@ export interface CacheEntry {
   dataQuality?: PriceSanityReport;
   /** /api/stock から受け取った時刻（epoch ms）。任意（後方互換）。 */
   fetchedAt?: number;
+  /** サーバーが配信元から取得した時刻（StockData.sourceFetchedAt）。任意（後方互換）。 */
+  sourceFetchedAt?: number;
+  /** 最終行の足はあるが終値が未配信（StockData.pendingLastBar）。任意（後方互換）。 */
+  pendingLastBar?: { time: string };
 }
 
 export interface BenchmarkFetchOptions {
@@ -35,6 +39,11 @@ export interface BenchmarkFetchOptions {
   maxAgeMs?: number;
   /** モジュール内キャッシュを通さずに取り直す（実行中の同じ要求があればそれを待つ）。 */
   force?: boolean;
+  /**
+   * `/api/stock?fresh=1` で取り直す（CDN を通らず、サーバーは20分より古いキャッシュを使わない）。force を含む。
+   * /today が「確定前に取得された行」を見つけた系列だけに使う。実行中の通常の要求には相乗りしない。
+   */
+  fresh?: boolean;
 }
 
 const cache = new Map<string, CacheEntry>();
@@ -47,27 +56,32 @@ export function fetchBenchmarkPrices(ticker: string, options?: BenchmarkFetchOpt
 
 async function fetchBench(ticker: string, options?: BenchmarkFetchOptions): Promise<CacheEntry> {
   const cached = cache.get(ticker);
+  const fresh = options?.fresh === true;
   const expired =
+    fresh ||
     options?.force === true ||
     (options?.maxAgeMs !== undefined && (cached?.fetchedAt === undefined || Date.now() - cached.fetchedAt > options.maxAgeMs));
   if (cached && !expired) return cached;
-  const existing = inflight.get(ticker);
+  const flightKey = fresh ? `${ticker}#fresh` : ticker;
+  const existing = inflight.get(flightKey);
   if (existing) return existing;
   const p = (async () => {
-    const res = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&range=10y`);
+    const res = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&range=10y${fresh ? "&fresh=1" : ""}`);
     const json = (await res.json()) as StockData & { error?: string };
     if (!res.ok) throw new Error(json.error || "取得失敗");
     const entry: CacheEntry = {
       prices: json.prices ?? [], name: json.name ?? ticker, dataQuality: json.dataQuality, fetchedAt: Date.now(),
+      ...(typeof json.sourceFetchedAt === "number" && Number.isFinite(json.sourceFetchedAt) ? { sourceFetchedAt: json.sourceFetchedAt } : {}),
+      ...(typeof json.pendingLastBar?.time === "string" ? { pendingLastBar: { time: json.pendingLastBar.time } } : {}),
     };
     cache.set(ticker, entry);
     return entry;
   })();
-  inflight.set(ticker, p);
+  inflight.set(flightKey, p);
   try {
     return await p;
   } finally {
-    inflight.delete(ticker);
+    inflight.delete(flightKey);
   }
 }
 

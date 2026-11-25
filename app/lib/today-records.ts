@@ -8,9 +8,11 @@
 //   ・コホートの並びは aggregateDecisionEvaluations() の返す順のまま（/decision/records と同じ）。
 //     コホートをまたいで Brier や被覆率を平均しない。足すのは件数だけ。
 //   ・端末の確認の履歴は前向きの記録として数えない（§9.2・DV の固定点6）。
+//     T4 のサーバー保存でも、前向きに記録した確認と言えるのは receipt.origin === "server-online" だけ。
+//     端末から取り込んだ確認（local-import）と未送信（receipt なし）は別の区分で数える（summarizeTodayAcks）。
 
 import type { EvaluationCohort, EvaluationOrigin, EvaluationState } from "./decision-evaluation";
-import type { TodayLogEntry } from "./today-types";
+import type { TodayAckRecord, TodayLogEntry } from "./today-types";
 
 export interface TodayLogSummary {
   /** 確認した回数（履歴の件数）。 */
@@ -31,6 +33,55 @@ export function summarizeTodayLog(log: readonly TodayLogEntry[], recentN = 5): T
     changedCount: log.filter((e) => e.action === "changed").length,
     recent: [...log].reverse().slice(0, Math.max(0, recentN)),
   };
+}
+
+/** 確認の履歴（T4）の1区分の回数。 */
+export interface TodayAckBucketCount {
+  /** 確認した回数。 */
+  count: number;
+  /** 確認したときに状態が変わっていた回数（verdict === "review"）。 */
+  reviewCount: number;
+  /** 「変えた」を選んだ回数。 */
+  changedCount: number;
+}
+
+export interface TodayAckSummary {
+  /** 全区分の合計。 */
+  total: number;
+  /** サーバーで受け付けた確認（receipt.origin === "server-online"）。前向きに記録した確認と言えるのはここだけ。 */
+  serverOnline: TodayAckBucketCount;
+  /** 端末から取り込んだ確認（receipt.origin === "local-import"）。 */
+  localImport: TodayAckBucketCount;
+  /** 端末だけ（未送信、receipt === null）。 */
+  unsent: TodayAckBucketCount;
+  /** 直近の確認（端末の確認時刻の新しい順）。 */
+  recent: TodayAckRecord[];
+}
+
+export type TodayAckKind = "server-online" | "local-import" | "unsent";
+
+export function todayAckKind(r: TodayAckRecord): TodayAckKind {
+  return r.receipt === null ? "unsent" : r.receipt.origin;
+}
+
+/**
+ * サーバー保存の確認の履歴を3区分に分けて数える。区分をまたいで「前向き」に足さない。
+ * 並びは問わない（直近は clientAckAt の新しい順に並べ直す）。
+ */
+export function summarizeTodayAcks(records: readonly TodayAckRecord[], recentN = 5): TodayAckSummary {
+  const zero = (): TodayAckBucketCount => ({ count: 0, reviewCount: 0, changedCount: 0 });
+  const out: TodayAckSummary = { total: records.length, serverOnline: zero(), localImport: zero(), unsent: zero(), recent: [] };
+  for (const r of records) {
+    const kind = todayAckKind(r);
+    const b = kind === "server-online" ? out.serverOnline : kind === "local-import" ? out.localImport : out.unsent;
+    b.count++;
+    if (r.input.entry.verdict === "review") b.reviewCount++;
+    if (r.input.entry.action === "changed") b.changedCount++;
+  }
+  out.recent = [...records]
+    .sort((a, b) => b.input.clientAckAt.localeCompare(a.input.clientAckAt) || b.input.id.localeCompare(a.input.id))
+    .slice(0, Math.max(0, recentN));
+  return out;
 }
 
 const zeroStates = (): Record<EvaluationState, number> => ({ waiting: 0, partial: 0, complete: 0, unavailable: 0 });

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { chartDailyTiming } from "./stock-daily-timing";
-import { chartQuotePrice } from "./chart-quote";
+import { applyLastBarFill, chartQuotePrice, resolveLastBarClose } from "./chart-quote";
 import type { PricePoint, StockData } from "./types";
 import { isFundCode, yahooSymbolFromTicker } from "./instrument-resolver";
 import {
@@ -11,20 +11,17 @@ import {
   type YahooFundHistoryResponse,
 } from "./yahoo-fund-history";
 
-export const STOCK_RANGES = [
-  "1mo",
-  "3mo",
-  "6mo",
-  "1y",
-  "2y",
-  "3y",
-  "5y",
-  "10y",
-] as const;
+import {
+  chartUrl,
+  FUND_RANGE_MONTHS,
+  unsupportedStockRange,
+  type RelativeStockRange,
+  type StockRange,
+} from "./stock-range";
 
-export type StockRange = (typeof STOCK_RANGES)[number];
-
-const STOCK_RANGE_SET = new Set<string>(STOCK_RANGES);
+// 期間の契約（"long" を含む）と URL の組み立ては、テストできるよう stock-range.ts に置いている。
+export { InvalidStockRangeError, parseStockRange, STOCK_RANGES } from "./stock-range";
+export type { StockRange } from "./stock-range";
 
 export class StockSourceError extends Error {
   constructor(message: string, readonly status: number) {
@@ -48,10 +45,6 @@ function shouldFallbackFromFundBff(error: unknown): error is StockSourceError {
     error.status === 429 ||
     error.status >= 500
   );
-}
-
-export function parseStockRange(range: string | null): StockRange {
-  return range && STOCK_RANGE_SET.has(range) ? (range as StockRange) : "1y";
 }
 
 export function normalizeStockTicker(ticker: string): string | null {
@@ -217,14 +210,11 @@ async function fetchFundDataFromRsc(
   return { ticker, name: fundName, currency: "JPY", prices };
 }
 
-async function fetchFundData(ticker: string, range: StockRange): Promise<StockData> {
+async function fetchFundData(ticker: string, range: RelativeStockRange): Promise<StockData> {
   const now = new Date();
   const toDate = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-  const rangeMonths: Record<StockRange, number> = {
-    "1mo": 1, "3mo": 3, "6mo": 6, "1y": 12, "2y": 24, "3y": 36, "5y": 60, "10y": 120,
-  };
   const fromDateObj = new Date(now);
-  fromDateObj.setMonth(fromDateObj.getMonth() - rangeMonths[range]);
+  fromDateObj.setMonth(fromDateObj.getMonth() - FUND_RANGE_MONTHS[range]);
   const fromDate = `${fromDateObj.getFullYear()}${String(fromDateObj.getMonth() + 1).padStart(2, "0")}${String(fromDateObj.getDate()).padStart(2, "0")}`;
   const headers: Record<string, string> = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -349,7 +339,7 @@ async function fetchFundData(ticker: string, range: StockRange): Promise<StockDa
 }
 
 async function fetchChartData(ticker: string, range: StockRange): Promise<StockData> {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=1d`;
+  const url = chartUrl(ticker, range, new Date());
   const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store" });
   if (!response.ok) throw new StockSourceError(`Failed to fetch data for ${ticker}`, response.status);
   const data = await response.json();
@@ -357,9 +347,15 @@ async function fetchChartData(ticker: string, range: StockRange): Promise<StockD
   if (!result) throw new StockSourceError(`No data found for ${ticker}`, 404);
   const meta = result.meta;
   const timestamps: number[] = result.timestamp || [];
-  const quote = result.indicators?.quote?.[0];
-  const adjClose = result.indicators?.adjclose?.[0]?.adjclose;
-  if (!quote || timestamps.length === 0) throw new StockSourceError(`No price data for ${ticker}`, 404);
+  const rawQuote = result.indicators?.quote?.[0];
+  const rawAdjClose = result.indicators?.adjclose?.[0]?.adjclose;
+  if (!rawQuote || timestamps.length === 0) throw new StockSourceError(`No price data for ${ticker}`, 404);
+  // 引け後なのに終値が空の最終行は、配信元の終値欄で補う（条件は resolveLastBarClose）。補えなければ
+  // pendingLastBar で「足はあるが終値が未配信」と伝える（黙って消すと休場と区別できない）。
+  const lastBar = resolveLastBarClose(timestamps, rawQuote, rawAdjClose, meta, Date.now());
+  const { quote, adjustedCloses: adjClose } = lastBar.kind === "filled"
+    ? applyLastBarFill(rawQuote, rawAdjClose, lastBar)
+    : { quote: rawQuote, adjustedCloses: rawAdjClose };
   const labels: string[] = [];
   const prices = timestamps
     .map((timestamp: number, index: number): PricePoint | null => {
@@ -369,10 +365,20 @@ async function fetchChartData(ticker: string, range: StockRange): Promise<StockD
       return chartQuotePrice(time, quote, index, adjClose);
     })
     .filter((price): price is PricePoint => price !== null);
-  return { ticker, name: meta.shortName || meta.symbol || ticker, currency: meta.currency || "JPY", prices, ...(ticker.endsWith(".T") ? { dailyTiming: chartDailyTiming(timestamps, labels, meta.exchangeTimezoneName, meta.exchangeName, new Date().toISOString()) } : {}) };
+  const lastBarFields = lastBar.kind === "filled"
+    ? { dataQuality: { repaired: [], suspects: [], filledLastClose: { time: labels[lastBar.index], close: lastBar.close } } }
+    : lastBar.kind === "pending"
+      ? { pendingLastBar: { time: labels[lastBar.index] } }
+      : {};
+  return { ticker, name: meta.shortName || meta.symbol || ticker, currency: meta.currency || "JPY", prices, ...lastBarFields, ...(ticker.endsWith(".T") ? { dailyTiming: chartDailyTiming(timestamps, labels, meta.exchangeTimezoneName, meta.exchangeName, new Date().toISOString()) } : {}) };
 }
 
 export async function fetchStockSource(ticker: string, range: StockRange): Promise<StockData> {
   console.info(`[stock-source] fetch ${ticker} range=${range}`);
-  return isFundCode(ticker) ? fetchFundData(ticker, range) : fetchChartData(ticker, range);
+  // 投信の "long" は黙って別の期間にせず断る（月数表に "long" は無い）。
+  const unsupported = unsupportedStockRange(ticker, range);
+  if (unsupported) throw new StockSourceError(unsupported.message, unsupported.status);
+  // 投信の "long" は上で断っているので、ここで range !== "long" は型の絞り込みのためだけにある。
+  if (isFundCode(ticker) && range !== "long") return fetchFundData(ticker, range);
+  return fetchChartData(ticker, range);
 }

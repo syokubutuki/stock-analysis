@@ -214,6 +214,11 @@ export interface PriceSanityReport {
   /** 書き換えずに残した、立会の実体が疑わしい行（SANITIZER_VERSION 4 以降）。 */
   sessionSuspects?: SessionSuspect[];
   /**
+   * 引け後なのに配信元の日足で終値が空だった最終行を、配信元の終値欄（meta.regularMarketPrice）で補った記録。
+   * 補ったのは取得層（chart-quote.ts の resolveLastBarClose）で、スケール破損の修復とは別物。省略可（後方互換）。
+   */
+  filledLastClose?: { time: string; close: number };
+  /**
    * 修復前/修復後の年率ボラティリティ（修復があったときだけ意味を持つ）。
    * 「放置するとどれだけ壊れていたか」を数値で示す。この比が 1 に近い修復は
    * そもそも壊れていなかった疑いがある（^TNX の教訓）。
@@ -492,6 +497,9 @@ export function describeSanityReport(report: PriceSanityReport | undefined): str
       `東証の休場日なのに値動きか出来高のある行が ${closedDay.length}行あります（${listDates(closedDay)}）。日付のずれの可能性があるため除去していません。目視で確認してください`
     );
   }
+  if (report.filledLastClose) {
+    parts.push(describeFilledLastClose(report.filledLastClose));
+  }
   return parts.length > 0 ? parts.join("／") : null;
 }
 
@@ -506,6 +514,11 @@ export function hasSanityWarnings(report: PriceSanityReport | undefined): boolea
     report.suspects.length > 0 ||
     (report.sessionSuspects ?? []).some((s) => s.kind === "closedDay")
   );
+}
+
+/** 最終行の終値を補ったことの文言（/today でも同じ文を使う）。ticker を渡すと先頭に付ける。 */
+export function describeFilledLastClose(f: { time: string; close: number }, ticker?: string): string {
+  return `${ticker ? `${ticker} の ` : ""}${f.time} の終値は、配信元の日足にまだ入っていなかったため、配信元の終値欄（${f.close}）で補いました（引け後の最後の約定の値）`;
 }
 
 function listDates(rows: { time: string }[]): string {

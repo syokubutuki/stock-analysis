@@ -23,6 +23,7 @@
 
 import { PricePoint } from "./types";
 import { StateFn } from "./conditional-forward-returns";
+import { tseClosureReason } from "./tse-calendar";
 
 export type Region = "US" | "JP";
 
@@ -102,6 +103,9 @@ const FOMC_DATES: string[] = [
   "2025-01-29", "2025-03-19", "2025-05-07", "2025-06-18", "2025-07-30", "2025-09-17", "2025-10-29", "2025-12-10",
   // 2026 (公表スケジュール, 一部暫定)
   "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+  // 2027（federalreserve.gov の公表日程を 2026-11-25 に確認。各回は直前の会合で確定するまで暫定。
+  //  12月の会合は無く、最終は11月。10月の回は「Monetary Policy Strategy Meeting」と注記されている）
+  "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-10-27", "2027-11-17",
 ];
 
 // 日銀 金融政策決定会合の結果公表日（2016年以降は年8回）。best-effort。
@@ -117,6 +121,8 @@ const BOJ_DATES: string[] = [
   "2024-01-23", "2024-03-19", "2024-04-26", "2024-06-14", "2024-07-31", "2024-09-20", "2024-10-31", "2024-12-19",
   "2025-01-24", "2025-03-19", "2025-05-01", "2025-06-17", "2025-07-31", "2025-09-19", "2025-10-30", "2025-12-19",
   "2026-01-23", "2026-03-19", "2026-04-28", "2026-06-16", "2026-07-29", "2026-09-18", "2026-10-30", "2026-12-18",
+  // 2027（boj.or.jp の「金融政策決定会合等の日程」を 2026-11-25 に確認）
+  "2027-01-22", "2027-03-18", "2027-04-28", "2027-06-11", "2027-07-22", "2027-09-22", "2027-10-29", "2027-12-17",
 ];
 
 // 米国 CPI 発表日（BLS, 通常は対象月の翌月中旬）。best-effort（2018年以降）。
@@ -130,6 +136,17 @@ const CPI_DATES: string[] = [
   "2024-01-11", "2024-02-13", "2024-03-12", "2024-04-10", "2024-05-15", "2024-06-12", "2024-07-11", "2024-08-14", "2024-09-11", "2024-10-10", "2024-11-13", "2024-12-11",
   "2025-01-15", "2025-02-12", "2025-03-12", "2025-04-10", "2025-05-13", "2025-06-11", "2025-07-15", "2025-08-12", "2025-09-11", "2025-10-15", "2025-11-13", "2025-12-10",
   "2026-01-14", "2026-02-11", "2026-03-11", "2026-04-10", "2026-05-13", "2026-06-10", "2026-07-14",
+  // 2026-08〜12 と 2027（bls.gov の公表日程を 2026-11-25 に確認。8〜10月は年間日程の日付で、
+  //  実際にその日に出たことまでは確かめていない。11-10 は発表済みを確認。2027 は予定で、随時更新される）
+  "2026-08-12", "2026-09-11", "2026-10-14", "2026-11-10", "2026-12-10",
+  "2027-01-13", "2027-02-11", "2027-03-10", "2027-04-13", "2027-05-12", "2027-06-10", "2027-07-14", "2027-08-11", "2027-09-14", "2027-10-14", "2027-11-10", "2027-12-10",
+];
+
+// 米雇用統計の公表日程（bls.gov を 2026-11-25 に確認）。今後の予定の表示（upcomingEvents）だけに使う。
+// 第1金曜からずれる月がある（2027-01-08・2027-10-08）。eventCatalog() の nfp は従来どおり暦規則のまま。
+const NFP_OFFICIAL_DATES: string[] = [
+  "2026-12-04",
+  "2027-01-08", "2027-02-05", "2027-03-05", "2027-04-02", "2027-05-07", "2027-06-04", "2027-07-02", "2027-08-06", "2027-09-03", "2027-10-08", "2027-11-05", "2027-12-03",
 ];
 
 // ---------------------------------------------------------------
@@ -158,6 +175,102 @@ export const EVENT_PROVENANCE: Record<string, string> = {
   sq_major: "暦規則（3/6/9/12月 第2金）",
   sq_month: "暦規則（毎月第2金）",
 };
+
+// ---------------------------------------------------------------
+// 今後 N 日の予定（/today 層A の表示用。判定には入れない。設計書 §4.3・§12 T5）
+// ---------------------------------------------------------------
+// 既存の eventCatalog() / buildEventStateFn() の挙動は変えない。ここは同じ静的表と暦規則を読むだけ。
+// 静的表は最終日までしか分からないので、窓が表の最終日を越えたら expired に入れる。
+// 画面はそれを「予定なし」と出してはいけない（表が切れているだけで、予定が無いとは限らない）。
+
+export interface UpcomingEvent {
+  /** その表の地域の日付（YYYY-MM-DD）。FOMC は米国の日付。 */
+  date: string;
+  id: string;
+  label: string;
+  region: Region;
+  /** 時差・日付の出どころの注記。無ければ null。 */
+  note: string | null;
+  /** table＝静的表、rule＝暦規則、tse-calendar＝東証の休場日表（tse-calendar.ts）。 */
+  basis: "table" | "rule" | "tse-calendar";
+}
+
+export interface UpcomingEvents {
+  items: UpcomingEvent[];
+  /** 窓 [today, today+days] が表の最終日を越えている静的表。 */
+  expired: { id: string; label: string; coverageEnd: string }[];
+}
+
+const RULE_NOTE = "暦の規則による目安（祝日による前倒し・変更は反映していません）";
+
+interface UpcomingTable {
+  id: string;
+  label: string;
+  region: Region;
+  dates: readonly string[];
+  note: string;
+}
+
+const UPCOMING_TABLES: readonly UpcomingTable[] = [
+  { id: "fomc", label: "FOMC（米金融政策）", region: "US", dates: FOMC_DATES, note: "米国の日付。結果は日本時間の翌朝に出ます" },
+  { id: "boj", label: "日銀会合（結果の公表）", region: "JP", dates: BOJ_DATES, note: "日本の日付。公表の時刻は会合ごとに違います" },
+  { id: "cpi", label: "米CPI（消費者物価）", region: "US", dates: CPI_DATES, note: "米国の日付。発表は日本時間の当夜です" },
+];
+
+/** YYYY-MM-DD に n 日足す（暦日。UTC で数えるのでタイムゾーンに依存しない）。 */
+function addDaysIso(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * 窓 [today, today+days]（両端を含む）にある予定。対象は FOMC・日銀・米CPI（静的表）、
+ * 米雇用統計（第1金曜）・SQ（第2金曜。3/6/9/12月はメジャーSQ）（暦規則）、東証の休場日（土日は出さない）。
+ *
+ * @param today 東京の日付（YYYY-MM-DD）。呼び出し側が now から決める（ここでは時刻に触らない）。
+ */
+export function upcomingEvents(today: string, days: number): UpcomingEvents {
+  const end = addDaysIso(today, Math.max(0, Math.floor(days)));
+  const inWindow = (d: string) => d >= today && d <= end;
+  const items: UpcomingEvent[] = [];
+  const expired: UpcomingEvents["expired"] = [];
+
+  for (const t of UPCOMING_TABLES) {
+    const coverageEnd = t.dates.reduce((a, b) => (b > a ? b : a), "");
+    if (coverageEnd < end) expired.push({ id: t.id, label: t.label, coverageEnd });
+    for (const d of t.dates) if (inWindow(d)) items.push({ date: d, id: t.id, label: t.label, region: t.region, note: t.note, basis: "table" });
+  }
+
+  const y0 = Number(today.slice(0, 4));
+  const y1 = Number(end.slice(0, 4));
+  // 公表日程の表がある期間はそれを使い、表の外だけ暦規則（第1金曜）で補う。
+  const nfpFrom = NFP_OFFICIAL_DATES[0];
+  const nfpTo = NFP_OFFICIAL_DATES[NFP_OFFICIAL_DATES.length - 1];
+  for (const d of NFP_OFFICIAL_DATES) {
+    if (inWindow(d)) items.push({ date: d, id: "nfp", label: "米雇用統計", region: "US", note: "米国の日付。発表は日本時間の当夜です", basis: "table" });
+  }
+  for (const d of firstFridays(y0, y1)) {
+    // 表の最終日と同じ月までは表が正（その月の第1金曜が表より後でも、規則で二重に出さない）。
+    if (d.slice(0, 7) >= nfpFrom.slice(0, 7) && d.slice(0, 7) <= nfpTo.slice(0, 7)) continue;
+    if (inWindow(d)) items.push({ date: d, id: "nfp", label: "米雇用統計", region: "US", note: `米国の日付。発表は日本時間の当夜です。${RULE_NOTE}`, basis: "rule" });
+  }
+  for (const d of secondFridays(y0, y1, false)) {
+    if (!inWindow(d)) continue;
+    const major = [3, 6, 9, 12].includes(Number(d.slice(5, 7)));
+    items.push({ date: d, id: major ? "sq_major" : "sq_month", label: major ? "メジャーSQ" : "SQ", region: "JP", note: RULE_NOTE, basis: "rule" });
+  }
+  for (let d = today; d <= end; d = addDaysIso(d, 1)) {
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (dow === 0 || dow === 6) continue;
+    const reason = tseClosureReason(d);
+    if (reason) items.push({ date: d, id: "tse_closed", label: `東証の休場日（${reason}）`, region: "JP", note: "祝日法の規則と特例の表による（臨時の休場は反映していません）", basis: "tse-calendar" });
+  }
+
+  const order = ["tse_closed", "boj", "sq_major", "sq_month", "fomc", "cpi", "nfp"];
+  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : order.indexOf(a.id) - order.indexOf(b.id)));
+  return { items, expired };
+}
 
 // ---------------------------------------------------------------
 // イベント StateFn の構築

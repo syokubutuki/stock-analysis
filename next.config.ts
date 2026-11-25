@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 import { LEGACY_HOST } from "./app/lib/site-url";
 
 const nextConfig: NextConfig = {
+  // web-push（/today の通知の送信）は node:crypto・https を直接使う ESM のみのパッケージ。
+  // バンドルせず node_modules から読ませる（Route Handler は nodejs ランタイム）。
+  serverExternalPackages: ["web-push"],
   async headers() {
     return [
       {

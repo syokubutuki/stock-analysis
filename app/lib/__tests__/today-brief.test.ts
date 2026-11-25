@@ -18,6 +18,8 @@ import {
   MIN_HISTORY_DAYS,
   NY_SETTLED_AT,
   priceClock,
+  refetchKey,
+  refetchTargets,
   settledRows,
   STAGE_DOWN_DAYS,
   TSE_SETTLED_AT,
@@ -812,7 +814,8 @@ describe("米国の休場日の翌朝（usClosedAssumed）", () => {
   // jpEnd までの日本の系列と、usEnd までの米国の系列を作る。
   // 実データの形に合わせ、既定では休場日に ^VIX の行はあり（指数は休場日にも値が出る）、KRE（ETF）の行は無い。
   //   kreDrop: KRE に無い日付 / vixDrop: VIX に無い日付
-  const scene = (opts: { jpEnd: string; jpDrop?: string[]; usEnd: string; kreDrop?: string[]; vixDrop?: string[] }, now: Date) => {
+  //   gspcDrop: ^GSPC に無い日付（既定は kreDrop と同じ＝休場日。S&P 500 指数は休場日に行が無い）
+  const scene = (opts: { jpEnd: string; jpDrop?: string[]; usEnd: string; kreDrop?: string[]; vixDrop?: string[]; gspcDrop?: string[] }, now: Date, over: Partial<TodayInput> = {}) => {
     const jp = weekdaysEnding(620, opts.jpEnd).filter((d) => !(opts.jpDrop ?? []).includes(d));
     const usAll = weekdaysEnding(640, opts.usEnd);
     return computeTodayBrief(makeInput({
@@ -821,6 +824,8 @@ describe("米国の休場日の翌朝（usClosedAssumed）", () => {
       prices: { "7203.T": series(jp, 21), "6758.T": series(jp, 22) },
       vix: series(usAll.filter((d) => !(opts.vixDrop ?? []).includes(d)), 11, { vol: 0.05, drift: 0 }),
       kre: series(usAll.filter((d) => !(opts.kreDrop ?? []).includes(d)), 12),
+      gspc: series(usAll.filter((d) => !(opts.gspcDrop ?? opts.kreDrop ?? []).includes(d)), 13),
+      ...over,
     }));
   };
   const THX = "2026-11-26"; // 感謝祭（米国休場・木曜）。日本は立会日
@@ -946,7 +951,192 @@ describe("米国の休場日の翌朝（usClosedAssumed）", () => {
     assert.equal(eve.provisional!.nextDecisionDate, "2026-11-25");
   });
 
+  describe("証人（^GSPC・終値が未配信の足）: 2026-11-25 10:05 JST（NY 11/24 20:05）の実データの形", () => {
+    // 11/24（火）は立会日。KRE の 11/24 の足は配信元にあるが close が null（取得層で補えなければ行が無い）。
+    // ^GSPC と ^VIX には 11/24 の行がある。
+    const D = "2026-11-24";
+    const OPEN = tokyoAt("2026-11-25", "10:05");
+    const NOT_DELIVERED = "KRE の 11月24日 の終値がまだ配信されていません（米国は立会日です）";
+
+    test("(a) 取得層で補えた: 11/24 の KRE で判定が出て、休場とはみなさない。補ったことを priceFetch に通す", () => {
+      const fills = [{ series: "KRE", time: D, close: 69.76 }];
+      const b = scene({ jpEnd: D, usEnd: D }, OPEN, { lastCloseFills: fills });
+      assert.notEqual(b.verdict, "undetermined", b.undeterminedReasons.join("/"));
+      assert.equal(b.usClosedAssumed, null);
+      assert.equal(b.decisionDate, "2026-11-25");
+      assert.equal(b.derisk!.rows.find((r) => r.ticker === "7203.T")!.state!.kreAsOf, D);
+      assert.deepEqual(b.priceFetch!.filledLastClose, fills);
+    });
+
+    test("(b) 補えなかった（pendingLastBar）: 判定不能・理由は実態・「休場とみなし」も 6〜7時の理由も出ない", () => {
+      const b = scene({ jpEnd: D, usEnd: D, kreDrop: [D], gspcDrop: [] }, OPEN, { pendingLastBar: { KRE: D } });
+      assert.equal(b.verdict, "undetermined");
+      assert.equal(b.usClosedAssumed, null);
+      assert.deepEqual(b.undeterminedReasons, [NOT_DELIVERED]);
+      assert.equal(b.provisional, null);
+      assert.equal(b.snapshot, null);
+      // pendingLastBar が無くても、^GSPC にその日の行があれば同じ
+      const byGspc = scene({ jpEnd: D, usEnd: D, kreDrop: [D], gspcDrop: [] }, OPEN);
+      assert.deepEqual(byGspc.undeterminedReasons, [NOT_DELIVERED]);
+      assert.equal(byGspc.usClosedAssumed, null);
+      // 修正前の規則（証人なし）なら休場とみなしていた形であることの確認: ^GSPC にも行が無ければ休場とみなす
+      const asHoliday = scene({ jpEnd: D, usEnd: D, kreDrop: [D] }, OPEN);
+      assert.deepEqual(asHoliday.usClosedAssumed, { date: D });
+    });
+
+    test("(b') 引け後の東京 16:00（退避の2回目で休場を試す経路）でも、証人があれば休場とみなさない", () => {
+      const b = scene({ jpEnd: "2026-11-25", usEnd: D, kreDrop: [D], gspcDrop: [] }, tokyoAt("2026-11-25", "16:00"), { pendingLastBar: { KRE: D } });
+      assert.equal(b.usClosedAssumed, null);
+      assert.equal(b.verdict, "undetermined");
+      assert.deepEqual(b.undeterminedReasons, [NOT_DELIVERED]);
+    });
+
+    test("(c) 本当の休場（2026-09-07 Labor Day: KRE も ^GSPC も行なし・^VIX だけ行あり）は従来どおり休場とみなす", () => {
+      const LD = "2026-09-07";
+      const b = scene({ jpEnd: LD, usEnd: LD, kreDrop: [LD], gspcDrop: [LD] }, tokyoAt("2026-09-08", "09:00"));
+      assert.deepEqual(b.usClosedAssumed, { date: LD });
+      assert.notEqual(b.verdict, "undetermined", b.undeterminedReasons.join("/"));
+    });
+
+    test("(d) ^GSPC が取得できない・渡されないときは休場とみなさない（証人が居ないのに休場と言わない）", () => {
+      const LD = "2026-09-07";
+      for (const over of [{ gspc: [], gspcError: "^GSPC の取得に失敗しました" }, { gspc: undefined }] as Partial<TodayInput>[]) {
+        const b = scene({ jpEnd: LD, usEnd: LD, kreDrop: [LD] }, tokyoAt("2026-09-08", "09:00"), over);
+        assert.equal(b.usClosedAssumed, null);
+        assert.equal(b.verdict, "undetermined");
+        assert.equal(b.undeterminedReasons.length, 1);
+        assert.ok(b.undeterminedReasons[0].startsWith("米国の立会日を確かめる ^GSPC を取得できないため、KRE に 9月7日 の行が無いことを休場とはみなしません"), b.undeterminedReasons[0]);
+        assert.ok(!b.undeterminedReasons.includes(US_STALE_REASON));
+      }
+      // 休場とみなす必要の無い日は ^GSPC が無くても判定が出る（判定そのものには使わない）
+      const normal = scene({ jpEnd: "2026-09-10", usEnd: "2026-09-10" }, tokyoAt("2026-09-11", "08:30"), { gspc: undefined });
+      assert.notEqual(normal.verdict, "undetermined", normal.undeterminedReasons.join("/"));
+    });
+  });
+
   test("通常の朝（米国の行が届いている）は null", () => {
     assert.equal(computeTodayBrief(baseInput()).usClosedAssumed, null);
+  });
+});
+
+describe("確定前に取得された行（取得時刻 sourceFetchedAt）", () => {
+  // 事故の形: 東京 D 23:45（NY D 10:45・寄り付き直後）に取得した KRE・^VIX がキャッシュに残り、
+  // 東京 D+1 06:45（NY D 17:45。時計の上では D は確定済み）に /today を開く。
+  const D = END; // 2026-06-08（月・夏時間）
+  const OPEN = tokyoAt("2026-06-09", "06:45");
+  const PRE = tokyoAt(D, "23:45").getTime();
+  const POST = tokyoAt("2026-06-09", "06:40").getTime(); // NY 17:40
+  const last = KRE[KRE.length - 1];
+  // 本当の D の終値は急落（KRE の60日高値比が −12% を下回る）。場中（寄り付き直後）の値は前日並み。
+  const KRE_TRUE = [...KRE.slice(0, -1), { ...last, close: KRE[KRE.length - 2].close * 0.75, low: KRE[KRE.length - 2].close * 0.75 }];
+  const KRE_INTRA = KRE;
+  const calm = () => asBaseline(computeTodayBrief(baseInput({ now: OPEN, kre: KRE_INTRA, sourceFetchedAt: { prices: {}, vix: POST, kre: POST } })).snapshot!);
+  const kreLit = (b: ReturnType<typeof computeTodayBrief>) => b.derisk!.rows.find((r) => r.ticker === "7203.T")!.state!.lights.find((l) => l.key === "kreDd60")!.lit;
+
+  test("前提: 確定後に取得した本当の終値なら kreDd60 が点き「確認が必要」", () => {
+    const b = computeTodayBrief(baseInput({ now: OPEN, kre: KRE_TRUE, baseline: calm(), sourceFetchedAt: { prices: {}, vix: POST, kre: POST } }));
+    assert.equal(kreLit(b), true);
+    assert.equal(b.verdict, "review");
+  });
+
+  test("再現: KRE の D 行が確定前の取得なら、その値で判定しない（「変更なし」と出さない）", () => {
+    const b = computeTodayBrief(baseInput({ now: OPEN, kre: KRE_INTRA, baseline: calm(), sourceFetchedAt: { prices: {}, vix: POST, kre: PRE } }));
+    // 修正前はここで verdict "no-change"・kreAsOf 2026-06-08・kreDd60 −0.3%（寄り付き直後の値。本当の終値なら約 −25% で点灯）だった。
+    assert.notEqual(b.verdict, "no-change");
+    assert.notEqual(b.derisk?.rows.find((r) => r.ticker === "7203.T")?.state?.kreAsOf, D, "D の KRE 行を使っていない");
+    // 取り直して確定後の値が来れば、本当の終値で判定が出る
+    const after = computeTodayBrief(baseInput({ now: OPEN, kre: KRE_TRUE, baseline: calm(), sourceFetchedAt: { prices: {}, vix: POST, kre: POST } }));
+    assert.equal(after.verdict, "review");
+    assert.equal(b.verdict, "undetermined");
+    assert.equal(b.usClosedAssumed, null, "確定前の行があった＝休場ではない");
+    assert.ok(!b.undeterminedReasons.includes(US_STALE_REASON), "「6〜7時以降に更新」と嘘の理由を出さない");
+    assert.ok(b.undeterminedReasons.some((r) => r.includes("KRE") && r.includes("確定前に取得")), b.undeterminedReasons.join("/"));
+  });
+  test("確定後の取得なら従来どおり使う（場中と同じ値でも、確定後に取ったものは終値）", () => {
+    const b = computeTodayBrief(baseInput({ now: OPEN, kre: KRE_INTRA, baseline: calm(), sourceFetchedAt: { prices: {}, vix: POST, kre: POST } }));
+    assert.equal(b.verdict, "no-change");
+    assert.equal(b.derisk!.rows.find((r) => r.ticker === "7203.T")!.state!.kreAsOf, D);
+    assert.deepEqual(b.priceFetch!.preSettle, []);
+    assert.deepEqual(b.priceFetch!.unknown.map((u) => u.series).sort(), ["6758.T", "7203.T", "T.T"], "保有・狙いは取得時刻を渡していない");
+  });
+
+  test("^VIX だけが確定前の取得でも同じ（休場とみなさず、6〜7時の理由も出さない）", () => {
+    const b = computeTodayBrief(baseInput({ now: OPEN, baseline: calm(), sourceFetchedAt: { prices: {}, vix: PRE, kre: POST } }));
+    assert.equal(b.verdict, "undetermined");
+    assert.equal(b.usClosedAssumed, null);
+    assert.equal(b.undeterminedReasons.filter((r) => r.includes("確定前")).length, 1);
+    assert.ok(b.undeterminedReasons.some((r) => r.startsWith("^VIX の価格は確定前に取得されたもの")), b.undeterminedReasons.join("/"));
+    assert.ok(!b.undeterminedReasons.includes(US_STALE_REASON));
+  });
+
+  test("取得時刻が分からない系列は時計だけで判定する（従来どおり）。priceFetch.unknown に出る", () => {
+    const b = computeTodayBrief(baseInput({ now: OPEN, kre: KRE_INTRA, baseline: calm() }));
+    assert.equal(b.verdict, "no-change", "見分けられない（限界。端末は1回取り直す）");
+    assert.deepEqual(b.priceFetch!.preSettle, []);
+    assert.deepEqual(b.priceFetch!.unknown.map((u) => `${u.role}:${u.series}`).sort(), ["benchmark:KRE", "benchmark:^VIX", "held:6758.T", "held:7203.T", "target:T.T"]);
+  });
+
+  test("settledRows: 取得時刻でも確定していた行だけ（東証 15:40・NY 16:15。取得時刻が null なら時計だけ）", () => {
+    const P = [{ time: "2026-06-05", open: 1, high: 1, low: 1, close: 1, volume: 1 }, { time: "2026-06-08", open: 1, high: 1, low: 1, close: 1, volume: 1 }];
+    const night = tokyoAt("2026-06-09", "06:45");
+    assert.deepEqual(settledRows(P, "tse", night, tokyoAt("2026-06-08", "15:39").getTime()).map((p) => p.time), ["2026-06-05"]);
+    assert.deepEqual(settledRows(P, "tse", night, tokyoAt("2026-06-08", "15:40").getTime()).map((p) => p.time), ["2026-06-05", "2026-06-08"]);
+    assert.deepEqual(settledRows(P, "ny", night, new Date("2026-06-08T20:14:00Z").getTime()).map((p) => p.time), ["2026-06-05"]);
+    assert.deepEqual(settledRows(P, "ny", night, new Date("2026-06-08T20:15:00Z").getTime()).map((p) => p.time), ["2026-06-05", "2026-06-08"]);
+    assert.deepEqual(settledRows(P, "ny", night, null).map((p) => p.time), ["2026-06-05", "2026-06-08"]);
+    // 投信は基準価額が出た時点で確定なので、取得時刻で落ちることは無い
+    assert.deepEqual(settledRows(P, "fund", night, tokyoAt("2026-06-08", "10:00").getTime()).map((p) => p.time), ["2026-06-05", "2026-06-08"]);
+  });
+
+  const INTRA_A = [...P_A.slice(0, -1), { ...P_A[P_A.length - 1], close: P_A[P_A.length - 2].close * 0.8, low: P_A[P_A.length - 2].close * 0.8 }];
+
+  test("日本株の同じ形: 場中（D 12:00）に取得した 7203.T を翌朝 06:45 に開くと、その値で判定せず理由を出す", () => {
+    const noon = tokyoAt(D, "12:00").getTime();
+    const fa = { prices: { "7203.T": noon, "6758.T": POST, "T.T": POST }, vix: POST, kre: POST };
+    const b = computeTodayBrief(baseInput({ now: OPEN, prices: { "7203.T": INTRA_A, "6758.T": P_B, "T.T": P_T }, baseline: calm(), sourceFetchedAt: fa }));
+    assert.equal(b.verdict, "undetermined");
+    assert.ok(b.undeterminedReasons.some((r) => r.startsWith("7203.T の価格は確定前に取得されたもの") && r.includes(D)), b.undeterminedReasons.join("/"));
+    assert.ok(!b.undeterminedReasons.some((r) => r.startsWith("価格が古い: 7203.T")), "「価格が古い」ではなく実態を書く");
+    assert.deepEqual(b.priceFetch!.preSettle.map((p) => [p.series, p.role, p.date]), [["7203.T", "held", D]]);
+    // 修正前（取得時刻なし）は場中の値で判定が出てしまう
+    const legacy = computeTodayBrief(baseInput({ now: OPEN, prices: { "7203.T": INTRA_A, "6758.T": P_B, "T.T": P_T }, baseline: calm() }));
+    assert.notEqual(legacy.verdict, "undetermined");
+  });
+
+  test("日本株の同じ形を引け後（D 16:00）に開いた場合: 実害なし（今日の寄りに適用済みの状態と同じ状態が出る）", () => {
+    const noon = tokyoAt(D, "12:00").getTime();
+    const eve = tokyoAt(D, "16:00");
+    const after = tokyoAt(D, "15:50").getTime();
+    const bad = computeTodayBrief(baseInput({ now: eve, prices: { "7203.T": INTRA_A, "6758.T": P_B, "T.T": P_T }, sourceFetchedAt: { prices: { "7203.T": noon, "6758.T": after, "T.T": after }, vix: after, kre: after } }));
+    const good = computeTodayBrief(baseInput({ now: eve, sourceFetchedAt: { prices: { "7203.T": after, "6758.T": after, "T.T": after }, vix: after, kre: after } }));
+    // 取得時刻なし（修正前の挙動）でも、引け後は最終行を捨てて退避するので場中の値は使われない
+    const legacy = computeTodayBrief(baseInput({ now: eve, prices: { "7203.T": INTRA_A, "6758.T": P_B, "T.T": P_T } }));
+    assert.notEqual(bad.verdict, "undetermined", bad.undeterminedReasons.join("/"));
+    assert.equal(bad.decisionDate, D);
+    assert.deepEqual(good.provisional, { nextDecisionDate: "2026-06-09", reason: US_STALE_REASON });
+    assert.deepEqual(bad.snapshot!.tickers, good.snapshot!.tickers, "判定に使う状態は同じ（D の場中の値は使われない）");
+    assert.deepEqual(legacy.snapshot!.tickers, good.snapshot!.tickers);
+    assert.equal(bad.risk!.commonEnd, good.risk!.commonEnd);
+    // 6758.T は D の確定後の取得なので退避の印も同じ
+    assert.deepEqual(bad.provisional, good.provisional);
+    assert.deepEqual(bad.priceFetch!.preSettle.map((p) => p.series), ["7203.T"]);
+  });
+
+  test("点検用の StockData も、自分の sourceFetchedAt で確定前の行を捨てる（role: record）", () => {
+    const stock: StockData = { ticker: "7203.T", name: "7203.T", currency: "JPY", prices: P_A, sourceFetchedAt: tokyoAt(D, "12:00").getTime() };
+    const b = computeTodayBrief(baseInput({ now: OPEN, stocks: { "7203.T": stock }, sourceFetchedAt: { prices: { "7203.T": POST, "6758.T": POST, "T.T": POST }, vix: POST, kre: POST } }));
+    assert.deepEqual(b.priceFetch!.preSettle.map((p) => `${p.role}:${p.series}`), ["record:7203.T"]);
+    assert.notEqual(b.verdict, "undetermined", "保有の価格は確定後の取得なので判定は出る");
+  });
+
+  test("取り直しは1回だけ: refetchTargets は試した鍵と狙い銘柄を除く", () => {
+    const b = computeTodayBrief(baseInput({ now: OPEN, kre: KRE_INTRA, sourceFetchedAt: { prices: { "7203.T": POST }, vix: POST, kre: PRE } }));
+    const first = refetchTargets(b.priceFetch, new Set());
+    assert.deepEqual(first.map(refetchKey).sort(), ["benchmark:KRE", "held:6758.T"], "KRE は確定前、6758.T は取得時刻不明。T.T（狙い）は取り直さない");
+    const attempted = new Set(first.map(refetchKey));
+    // 取り直しても確定前のまま（同じ入力）なら、対象は空＝もう取りに行かない。理由は出たまま
+    assert.deepEqual(refetchTargets(b.priceFetch, attempted), []);
+    assert.equal(b.verdict, "undetermined");
+    assert.equal(refetchTargets(undefined, new Set()).length, 0);
   });
 });

@@ -10,8 +10,11 @@ export function proxy(request: NextRequest) {
   const isMigrationRoute =
     pathname === DOMAIN_MIGRATION_PATH ||
     pathname.startsWith(`${DOMAIN_MIGRATION_PATH}/`);
+  // Vercel Cron の要求は旧ドメイン（*.vercel.app）に来ることがあり、リダイレクトを追わない。
+  // 301 で返すと cron が黙って何もしないので、/api/cron はリダイレクトしない（認証は route が CRON_SECRET で行う）。
+  const isCronRoute = pathname === "/api/cron" || pathname.startsWith("/api/cron/");
 
-  if (hostname !== LEGACY_HOST || isMigrationRoute) {
+  if (hostname !== LEGACY_HOST || isMigrationRoute || isCronRoute) {
     return NextResponse.next();
   }
 

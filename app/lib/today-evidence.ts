@@ -11,7 +11,7 @@
 //   ここで新しい数字を作らない。
 
 import type { AnalysisEvidence } from "./analysis-evidence";
-import { TODAY_BRIEF_VERSION, type TodayRisk } from "./today-types";
+import { TODAY_BRIEF_VERSION, type TodayCrisis, type TodayRisk } from "./today-types";
 
 const MODEL_VERSION = `today-brief v${TODAY_BRIEF_VERSION}`;
 
@@ -189,7 +189,7 @@ export function maxDrawdownEvidence(ctx: TodayRiskEvidenceContext): AnalysisEvid
   const startNote = start
     ? `共通期間の開始日は ${start}。いちばん履歴の短い銘柄で決まる。`
     : "共通期間の開始日を出せない。";
-  // 開始日が2009年以降なら2008年の下落は入っていない（T5 の長期データが入るまでは常にこちら）。
+  // 開始日が2009年以降なら2008年の下落は入っていない（10年の取得では常にこちら。2008年は「2008年型」の行が別に出す）。
   const scopeNote =
     start && start > "2008-12-31" ? "この期間に限った値で、2008年は含まない。" : "この期間に限った値。";
   return compact({
@@ -255,13 +255,40 @@ export function riskContributionEvidence(ctx: TodayRiskEvidenceContext): Analysi
 }
 
 /**
- * 2008年型（§6）。長期データ（roadmap L6・本書 T5）が無い間は計算しない。
- * 10年の値を引き伸ばした代用値を置かない。
+ * 2008年型（§6・T5）の、数字を出さないときの文面。取得中と、取得できない（足りない銘柄がある）の2通り。
+ * どちらでも10年の値を引き伸ばした代用値や、履歴のある銘柄だけの値は置かない。
  */
 export const CRISIS_2008_PENDING = {
-  status: "未計算（長期データ未取得）",
-  note: "2007〜2009年を含む長期の価格をまだ取得していないため計算していません。この10年の値で代用はしません。",
+  pendingStatus: "取得中",
+  pendingNote: "2006年からの長期の価格を取得しています。取得が終わるまで計算しません。判定（上の見出し）はこの取得を待たずに出ています。",
+  unavailableStatus: "計算できません",
+  unavailableNote: "保有銘柄のすべてに2007〜2009年の価格がそろったときだけ計算します。足りない銘柄があるときは、履歴のある銘柄だけの値や、この10年の値で代用しません。",
 } as const;
+
+/** 2008年型（today-crisis.ts の computeCrisis2008）。方式は最大の下落と同じ記述統計。 */
+export function crisis2008Evidence(
+  crisis: TodayCrisis,
+  ctx?: Pick<TodayRiskEvidenceContext, "mode" | "excludedNoShares" | "excludedNonJpy" | "excludedNoPrice" | "hasMargin"> | null,
+): AnalysisEvidence {
+  const ok = crisis.status === "ok";
+  return compact({
+    method: "descriptive",
+    statement:
+      `現在の構成比を ${crisis.windowStart}〜${crisis.windowEnd} の価格に当てた仮想の資産曲線で、窓の中の最高値からの下落率がもっとも深かった値に、株式評価額を掛けたものです。計算の仕方は「この10年の最大の下落」と同じで、山は窓の中だけで探します。`,
+    period: ok && crisis.commonStart ? { start: crisis.commonStart, end: crisis.windowEnd } : { start: crisis.windowStart, end: crisis.windowEnd },
+    modelVersion: MODEL_VERSION,
+    sample: ok && crisis.days !== null ? { count: crisis.days, unit: "営業日（窓の中の共通期間）", dependence: "日次の値は互いに独立ではない。出来事としては1回" } : undefined,
+    limitations: [
+      "現在の構成比を当時に当てはめた仮定の値で、当時その構成で持っていた実績ではない。",
+      "1回の出来事である。次の危機が同じ大きさになる根拠にはならない（もっと浅いことも深いこともある）。",
+      "いま上場している銘柄だけで計算している。当時に破綻・上場廃止した銘柄は入らないので、生き残りの偏りで損失は小さめに出る。",
+      "価格は配当・分割を調整した終値（調整後終値）による。当時の値札の株価の下落率とは一致しない。",
+      "合併・持株会社化の前の会社（前身）の系列が窓の中に含まれうる。配信元の系列がどの時点から今の銘柄かは、ここでは判定できない。",
+      "保有銘柄のすべてに窓の価格がそろったときだけ計算し、履歴のある銘柄だけの値や、この10年の値で代用しない。",
+      ...(ctx ? yenNotes(ctx) : []),
+    ],
+  });
+}
 
 // ───────────────────────── 一覧 ─────────────────────────
 

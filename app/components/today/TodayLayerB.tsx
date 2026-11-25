@@ -16,10 +16,12 @@ import {
   CASH_MISSING_NOTE,
   CASH_VIRTUAL_NOTE,
   CRISIS_2008_PENDING,
+  crisis2008Evidence,
   todayEvidenceCatalog,
   yenNotes,
 } from "../../lib/today-evidence";
-import type { TodayBrief, TodayHolding, TodayRisk, TodayRiskItem, TodayThesisRow } from "../../lib/today-types";
+import { CRISIS_WINDOW_END, CRISIS_WINDOW_START } from "../../lib/today-crisis";
+import type { TodayBrief, TodayCrisis, TodayHolding, TodayRisk, TodayRiskItem, TodayThesisRow } from "../../lib/today-types";
 import TodayRiskGuide from "./TodayRiskGuide";
 import { RISK_MODE_LABELS, THESIS_STATUS_LABELS, formatJst, formatPct, formatYen, parseCashInput, periodYears } from "./todayLabels";
 
@@ -35,7 +37,15 @@ export interface TodayLayerBProps {
   holdings?: TodayHolding[];
   /** brief を計算したときの now（リンクの組み立てなどに使う）。 */
   now?: Date;
+  /** 2008年型（T5）。長期データの取得前・未配線なら null（「取得中」と出す）。 */
+  crisis?: TodayCrisis | null;
+  /** 長期データの取得の進み具合。 */
+  crisisProgress?: { done: number; total: number } | null;
+  /** 取得層が長期データに入れた修復（銘柄ごとの1文）。2008年型の行に開示する。 */
+  crisisRepairs?: readonly string[];
 }
+
+const NO_REPAIRS: readonly string[] = [];
 
 // ───────────────────────── 小さな部品 ─────────────────────────
 
@@ -67,12 +77,14 @@ interface LossRowSpec {
   /** 数字の下に添える注記（月数・山と谷など）。 */
   note?: ReactNode;
   evidence: AnalysisEvidence | null;
-  /** 数字の代わりに出す状態（2008年型の「未計算」）。 */
+  /** 数字の代わりに出す状態（2008年型の「取得中」「計算できません」）。 */
   status?: string;
+  /** 対象期間の表示を差し替える（2008年型は窓の中の期間）。省略時は共通期間。 */
+  period?: string | null;
 }
 
 function LossRow({ row, risk }: { row: LossRowSpec; risk: TodayRisk }) {
-  const period = risk.commonStart && risk.commonEnd ? `${risk.commonStart}〜${risk.commonEnd}` : null;
+  const period = row.period !== undefined ? row.period : risk.commonStart && risk.commonEnd ? `${risk.commonStart}〜${risk.commonEnd}` : null;
   return (
     <li data-row={row.key} className="border-t border-slate-100 py-2 first:border-t-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -279,7 +291,85 @@ function nullReason(risk: TodayRisk, item: TodayRiskItem): string | null {
   return risk.nullReasons[item] ?? null;
 }
 
-function RiskBody({ risk, nameOf }: { risk: TodayRisk; nameOf: (t: string) => string }) {
+/**
+ * 2008年型の行（T5）。ok は他の損失行と同じ書式。取得中・計算できないときは数字を出さず、
+ * 足りない銘柄と理由を並べる（履歴のある銘柄だけの値や、この10年の値で代用しない）。
+ */
+function crisisRow(
+  risk: TodayRisk,
+  crisis: TodayCrisis | null,
+  progress: { done: number; total: number } | null,
+  nameOf: (t: string) => string,
+  repairs: readonly string[],
+): LossRowSpec {
+  const label = `2008年型（${CRISIS_WINDOW_START.slice(0, 4)}〜${CRISIS_WINDOW_END.slice(0, 4)}年の最大の下落）`;
+  if (crisis === null || crisis.status === "pending") {
+    return {
+      key: "crisis-2008",
+      label,
+      pct: null,
+      status: progress && progress.total > 0 ? `${CRISIS_2008_PENDING.pendingStatus} ${progress.done}/${progress.total}` : CRISIS_2008_PENDING.pendingStatus,
+      note: CRISIS_2008_PENDING.pendingNote,
+      evidence: null,
+    };
+  }
+  if (crisis.status === "unavailable") {
+    return {
+      key: "crisis-2008",
+      label,
+      pct: null,
+      status: CRISIS_2008_PENDING.unavailableStatus,
+      note: (
+        <>
+          {crisis.missing.length > 0 && (
+            <span className="block">
+              {crisis.missing.map((m) => (
+                <span key={m.ticker} data-missing={m.ticker} className="block">
+                  {nameOf(m.ticker)} <span className="font-mono text-slate-500">{m.ticker}</span> は {m.reason}
+                </span>
+              ))}
+            </span>
+          )}
+          <span className="block">{CRISIS_2008_PENDING.unavailableNote}</span>
+        </>
+      ),
+      evidence: null,
+    };
+  }
+  return {
+    key: "crisis-2008",
+    label,
+    pct: crisis.pct,
+    reason: "計算層から値が返りませんでした",
+    period: crisis.commonStart ? `${crisis.commonStart}〜${crisis.windowEnd}` : `${crisis.windowStart}〜${crisis.windowEnd}`,
+    note: (
+      <>
+        {crisis.peak && crisis.trough ? <>山 {crisis.peak} → 谷 {crisis.trough}・</> : <>この期間に下落はありません・</>}
+        山は {crisis.windowStart}〜{crisis.windowEnd} の中だけで探す（現在の構成比を当時に当てた仮定の値）
+        {repairs.length > 0 && (
+          <span data-crisis-repairs className="block text-slate-500">
+            長期データの取得時に修復した点（2006年からの全期間）: {repairs.join("／")}
+          </span>
+        )}
+      </>
+    ),
+    evidence: crisis2008Evidence(crisis, risk),
+  };
+}
+
+function RiskBody({
+  risk,
+  nameOf,
+  crisis,
+  crisisProgress,
+  crisisRepairs,
+}: {
+  risk: TodayRisk;
+  nameOf: (t: string) => string;
+  crisis: TodayCrisis | null;
+  crisisProgress: { done: number; total: number } | null;
+  crisisRepairs: readonly string[];
+}) {
   const ev = todayEvidenceCatalog(risk);
   const tailMonths = risk.badMonthTailMonths;
   const years = periodYears(risk.commonStart, risk.commonEnd);
@@ -317,14 +407,7 @@ function RiskBody({ risk, nameOf }: { risk: TodayRisk; nameOf: (t: string) => st
         ) : null,
       evidence: ev["max-drawdown"] ?? null,
     },
-    {
-      key: "crisis-2008",
-      label: "2008年型",
-      pct: null,
-      status: CRISIS_2008_PENDING.status,
-      note: CRISIS_2008_PENDING.note,
-      evidence: null,
-    },
+    crisisRow(risk, crisis, crisisProgress, nameOf, crisisRepairs),
   ];
 
   const hlEv = ev["hidden-leverage"] ?? null;
@@ -401,7 +484,7 @@ function RiskBody({ risk, nameOf }: { risk: TodayRisk; nameOf: (t: string) => st
   );
 }
 
-export default function TodayLayerB({ brief, cash, cashError, onCashChange, holdings = [] }: TodayLayerBProps) {
+export default function TodayLayerB({ brief, cash, cashError, onCashChange, holdings = [], crisis = null, crisisProgress = null, crisisRepairs = NO_REPAIRS }: TodayLayerBProps) {
   const [open, setOpen] = useState(true);
   const nameOf = (t: string) => holdings.find((h) => h.ticker === t)?.name ?? t;
   const risk = brief.risk;
@@ -454,7 +537,7 @@ export default function TodayLayerB({ brief, cash, cashError, onCashChange, hold
                   <>｜現金を含む総資産 <span data-total className="tabular-nums">{formatYen(risk.totalYen)}</span></>
                 )}
               </p>
-              <RiskBody risk={risk} nameOf={nameOf} />
+              <RiskBody risk={risk} nameOf={nameOf} crisis={crisis} crisisProgress={crisisProgress} crisisRepairs={crisisRepairs} />
             </>
           ) : (
             <div className="space-y-1">

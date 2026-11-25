@@ -15,8 +15,9 @@ import { evaluationEvidence, type DecisionEvaluation, type EvaluationCohort, typ
 import type { DecisionRecord } from "../../lib/decision-records";
 import type { StockData } from "../../lib/types";
 import type { TodayBrief, TodayLogEntry } from "../../lib/today-types";
-import { brierText, coverageText, summarizeTodayEvaluations, summarizeTodayLog } from "../../lib/today-records";
+import { brierText, coverageText, summarizeTodayAcks, summarizeTodayEvaluations, summarizeTodayLog, todayAckKind, type TodayAckBucketCount, type TodayAckKind } from "../../lib/today-records";
 import { useTodayEvaluations, type TodayEvaluationsState } from "../../hooks/useTodayEvaluations";
+import type { TodayAckLogView } from "../../hooks/useTodayBrief";
 import { EVALUATION_ORIGIN_LABELS, EVALUATION_STATE_LABELS, LOG_VERDICT_LABELS, formatJst } from "./todayLabels";
 
 export interface TodayLayerCProps {
@@ -29,6 +30,11 @@ export interface TodayLayerCProps {
   log: TodayLogEntry[];
   /** 確認の履歴が壊れていて読めないときの理由。 */
   logError?: string | null;
+  /**
+   * 確認の履歴のサーバー保存（T4）。ready のときはこちらを3区分で出し、
+   * 無い・読み込み中・失敗のときは端末の旧い履歴（log）を出す。
+   */
+  ackLog?: TodayAckLogView;
   /** 今回のサーバー応答と一致した記録の id（DecisionStoreState.confirmedRecordIds）。 */
   confirmedRecordIds?: string[];
   /** records を読み出したときの所有者 id。 */
@@ -107,6 +113,101 @@ function LogSummary({ log, logError }: { log: TodayLogEntry[]; logError: string 
       )}
       <p className="text-[11px] text-slate-500">この端末だけの記録で、前向きに検証済みとは数えません。</p>
     </div>
+  );
+}
+
+// ───────────────────────── 確認の履歴（サーバー保存・T4） ─────────────────────────
+
+const ACK_KIND_LABELS: Record<TodayAckKind, string> = {
+  "server-online": "サーバーで受け付けた確認",
+  "local-import": "端末から取り込んだ確認",
+  unsent: "端末だけ（未送信）",
+};
+
+function countLine(label: string, c: TodayAckBucketCount) {
+  return (
+    <li className="break-words">
+      {label} <b>{c.count}</b> 回
+      <span className="text-xs text-slate-600">（状態が変わっていた {c.reviewCount} 回・「変えた」 {c.changedCount} 回）</span>
+    </li>
+  );
+}
+
+/** 保存先の開示。サーバーに保存できているか・端末だけか・未送信が何件あるかを隠さない。 */
+function AckStorageNotice({ ackLog }: { ackLog: TodayAckLogView }) {
+  const pendingLine = ackLog.pending > 0
+    ? `未送信 ${ackLog.pending} 件（端末に残しています。次に開いたときに再送します。最初の送信がサーバーに届いていなかった確認は、再送すると「端末から取り込んだ確認」に数えます。届いていて応答だけを失っていた確認は、最初の受付のまま数えます）。`
+    : null;
+  const rejectedLine = ackLog.rejected > 0
+    ? `送れなかった確認 ${ackLog.rejected} 件（記録サーバーが受け付けませんでした。端末に残していますが、自動では送り直しません。理由: ${ackLog.rejectedReasons.join(" ") || "不明"}）。「端末だけ（未送信）」の回数に含まれます。`
+    : null;
+  if (ackLog.source === "server") {
+    return (
+      <div role="status" className="space-y-0.5 rounded border border-slate-200 bg-slate-50 p-2 text-xs leading-5 text-slate-700">
+        <p>保存先: 記録サーバー（同じ所有者なら、別の端末でも同じ履歴が出ます）。</p>
+        {pendingLine && <p className="text-amber-900">{pendingLine}</p>}
+        {rejectedLine && <p className="break-words text-amber-900">{rejectedLine}</p>}
+        {ackLog.reason && <p className="break-words text-slate-600">補足: {ackLog.reason}</p>}
+      </div>
+    );
+  }
+  return (
+    <div role="status" className="space-y-0.5 rounded border border-amber-300 bg-amber-50 p-2 text-xs leading-5 text-amber-900">
+      <p className="font-semibold">保存先: この端末だけ。記録サーバーに保存できていません。</p>
+      <p className="break-words">理由: {ackLog.reason ?? "不明"}</p>
+      {pendingLine && <p>{pendingLine}</p>}
+      {rejectedLine && <p className="break-words">{rejectedLine}</p>}
+    </div>
+  );
+}
+
+function AckLogSummary({ ackLog }: { ackLog: TodayAckLogView }) {
+  const s = summarizeTodayAcks(ackLog.records, 5);
+  return (
+    <div className="space-y-2">
+      <SubHeading>自分の確認の履歴</SubHeading>
+      <AckStorageNotice ackLog={ackLog} />
+      <ul className="space-y-0.5 text-sm text-slate-800">
+        {countLine(ACK_KIND_LABELS["server-online"], s.serverOnline)}
+        {countLine(ACK_KIND_LABELS["local-import"], s.localImport)}
+        {countLine(ACK_KIND_LABELS.unsent, s.unsent)}
+      </ul>
+      <p className="text-xs text-slate-700">前向きに記録した確認は「サーバーで受け付けた確認」だけで、取り込んだ確認と未送信の確認は含めません。</p>
+      {s.total === 0 && <p className="text-xs text-slate-600">まだ［確認した］を押した記録がありません。</p>}
+      {s.recent.length > 0 && (
+        <ul className="space-y-1.5">
+          {s.recent.map((r) => {
+            const e = r.input.entry;
+            return (
+              <li key={r.input.id} className="rounded border border-slate-200 bg-slate-50 p-2 text-xs leading-5 text-slate-700">
+                <p className="break-words">
+                  <span className="font-semibold text-slate-900">{formatJst(r.input.clientAckAt)}</span>
+                  <span className="ml-2">判断日 {e.decisionDate}</span>
+                  <span className="ml-2 text-slate-600">［{ACK_KIND_LABELS[todayAckKind(r)]}］</span>
+                </p>
+                <p className="break-words">
+                  判定 {LOG_VERDICT_LABELS[e.verdict]}（変わった状態 {e.changes.length} 件）｜{e.action === "changed" ? "変えた（変える）" : "変えない"}
+                </p>
+                {r.receipt && <p className="text-slate-600">サーバーの受付 {formatJst(r.receipt.serverAckedAt)}</p>}
+                {e.note && <p className="break-words text-slate-600">メモ: {e.note}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {s.total > s.recent.length && <p className="text-[11px] text-slate-500">直近 {s.recent.length} 件だけを出しています。</p>}
+    </div>
+  );
+}
+
+/** サーバー保存の状態が出せないとき（読み込み中・失敗・未配線）は、端末の旧い履歴を出し、その旨を書く。 */
+function AckFallbackNotice({ ackLog }: { ackLog: TodayAckLogView | undefined }) {
+  if (!ackLog) return null;
+  if (ackLog.status === "loading") return <p role="status" className="text-xs text-slate-600">確認の履歴の保存先（記録サーバー）を確かめています。下はこの端末の履歴です。</p>;
+  return (
+    <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 break-words">
+      確認の履歴の保存先を確かめられません（{ackLog.reason ?? "不明"}）。下はこの端末の履歴で、サーバーに保存できたかは分かりません。
+    </p>
   );
 }
 
@@ -306,6 +407,7 @@ export default function TodayLayerC({
   stocks,
   log,
   logError = null,
+  ackLog,
   confirmedRecordIds = NO_IDS,
   ownerId = null,
   localOnlyRecordCount = null,
@@ -314,7 +416,11 @@ export default function TodayLayerC({
   // 評価は層Cに置く（中身は閉じると外れるので、そこに置くと開き直すたびに取り直してしまう）。
   // 開くまでは取得しない。記録が0件・読み出せないときも取得しない。
   const ev = useTodayEvaluations({ enabled: open && !!records && records.length > 0, records, confirmedRecordIds, ownerId, stocks });
-  const logText = logError ? "確認の履歴を読めません" : `確認 ${log.length} 回・変えた ${log.filter((e) => e.action === "changed").length} 回`;
+  const ackReady = ackLog?.status === "ready";
+  const ackSummary = ackReady ? summarizeTodayAcks(ackLog.records, 0) : null;
+  const logText = ackSummary
+    ? `確認 サーバー受付 ${ackSummary.serverOnline.count}・取り込み ${ackSummary.localImport.count}・未送信 ${ackSummary.unsent.count} 回${ackLog?.source === "local" ? "（端末だけに保存中）" : ""}`
+    : logError ? "確認の履歴を読めません" : `確認 ${log.length} 回・変えた ${log.filter((e) => e.action === "changed").length} 回（この端末の履歴）`;
   const recordText = records === null ? "判断記録を読み出せません" : `判断記録 ${records.length} 件${open ? "" : "（開くと評価します）"}`;
 
   return (
@@ -335,7 +441,14 @@ export default function TodayLayerC({
         </summary>
         {open && (
           <div className="mt-3 space-y-4">
-            <LogSummary log={log} logError={logError} />
+            {ackReady && ackLog ? (
+              <AckLogSummary ackLog={ackLog} />
+            ) : (
+              <div className="space-y-2">
+                <AckFallbackNotice ackLog={ackLog} />
+                <LogSummary log={log} logError={logError} />
+              </div>
+            )}
             <EvaluationSummary
               records={records}
               recordsError={recordsError}

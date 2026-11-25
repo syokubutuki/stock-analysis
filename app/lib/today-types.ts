@@ -66,8 +66,62 @@ export interface TodayInput {
    */
   records: DecisionRecord[] | null;
   recordsError: string | null;
-  /** inspectDecisionRecord が要る StockData（通貨を含む）。記録のある銘柄の分だけあればよい。 */
+  /**
+   * inspectDecisionRecord が要る StockData（通貨を含む）。記録のある銘柄の分だけあればよい。
+   * 取得時刻は各 StockData の sourceFetchedAt を使う。
+   */
   stocks: Record<string, StockData>;
+  /**
+   * 系列ごとの、サーバーが配信元から取得した時刻（StockData.sourceFetchedAt・epoch ms）。省略可（後方互換）。
+   * 省略・null・キーなしは「分からない」（旧いキャッシュ等）。§8.4「確定前に取得された行」。
+   */
+  sourceFetchedAt?: TodaySourceFetchedAt;
+  /**
+   * ^GSPC（S&P 500 指数）の日足。米国の休場とみなすときの証人（休場日に行が無く、立会日には引け直後に行が入る。
+   * ^VIX は休場日にも行があるので証人にならない）。省略・空は「証人が居ない」＝休場とみなさない。判定そのものには使わない。
+   */
+  gspc?: PricePoint[];
+  /** ^GSPC の取得失敗の理由。 */
+  gspcError?: string | null;
+  /**
+   * 参照系列の最終行の足は配信元にあるが、終値が空で補えなかった日付（StockData.pendingLastBar）。
+   * その日の行は prices に無いが、立会日だったことは分かる。省略可（後方互換）。
+   */
+  pendingLastBar?: Partial<Record<"^VIX" | "KRE" | "^GSPC", string | null>>;
+  /** 取得層で最終行の終値を補った系列（StockData.dataQuality.filledLastClose）。画面に開示するために通す。 */
+  lastCloseFills?: { series: string; time: string; close: number }[];
+}
+
+/** 配信元の取得時刻（epoch ms）。端末が /api/stock から受け取った時刻ではない。 */
+export interface TodaySourceFetchedAt {
+  /** ticker → 取得時刻（保有・狙い）。 */
+  prices: Record<string, number | null | undefined>;
+  vix: number | null;
+  kre: number | null;
+}
+
+/** 取得時刻で見た系列の役割。refetch の対象を決めるのに使う。 */
+export type TodayPriceRole = "held" | "target" | "benchmark" | "record";
+
+/** 時計の上では確定済みだが、確定時刻より前に取得されていたため捨てた行。 */
+export interface TodayPreSettleRow {
+  /** ticker、または "^VIX"・"KRE"。 */
+  series: string;
+  role: TodayPriceRole;
+  /** 捨てた最終行の日付。 */
+  date: string;
+  /** 配信元の取得時刻（epoch ms）。 */
+  fetchedAt: number;
+}
+
+/** 価格の取得時刻の検査結果（§8.4）。 */
+export interface TodayPriceFetch {
+  /** 確定前に取得されていたため捨てた行（系列ごとに1件）。 */
+  preSettle: TodayPreSettleRow[];
+  /** 取得時刻が分からない系列。時計だけで確定足とみなしている。 */
+  unknown: { series: string; role: TodayPriceRole }[];
+  /** 取得層で最終行の終値を配信元の終値欄で補った系列（TodayInput.lastCloseFills をそのまま）。省略可（後方互換）。 */
+  filledLastClose?: { series: string; time: string; close: number }[];
 }
 
 // ───────────────────────── 状態と差分 ─────────────────────────
@@ -137,12 +191,55 @@ export type TodayVerdict = "no-change" | "review" | "undetermined" | "no-baselin
 
 /** 確認の履歴（追記のみ）。端末だけの記録で、前向きに検証済みとは数えない。 */
 export interface TodayLogEntry {
+  /**
+   * 確認1回の id（UUID）。T4 以降に追記したエントリだけが持ち、TodayAckInput.id と同じ値。
+   * 旧いエントリには無い（サーバーへの取り込みの重複をこの id で防ぐ）。
+   */
+  id?: string;
   ackAt: string;
   decisionDate: string;
   verdict: TodayVerdict;
   changes: TodayChange[];
   action: "none" | "changed";
   note?: string;
+}
+
+// ───────────────────────── T4 確認の履歴のサーバー保存 ─────────────────────────
+// 設計書 §12 T4。1回の「確認した」＝サーバーの1行（追記のみ・更新/削除なし）。DecisionRecord には載せない。
+// 前向きに記録した確認として数えるのは receipt.origin === "server-online" だけ（DV の固定点）。
+
+/** 端末から送る「確認した」1回分。送った後は変えない。 */
+export interface TodayAckInput {
+  /** UUID。端末で生成する。新しいエントリでは entry.id と同じ値。 */
+  id: string;
+  /** 端末の時刻（ISO ミリ秒・Z）。 */
+  clientAckAt: string;
+  /** 確認したときの TODAY_BRIEF_VERSION。旧い端末だけの履歴の取り込みでは分からないので 0。 */
+  briefVersion: number;
+  /** 確認したときの判定が provisional（米国終値が未確定）だったか。取り込みでは分からないので false。 */
+  provisional: boolean;
+  entry: TodayLogEntry;
+  /**
+   * online: 所有者をサーバーで確認できた状態で作った。
+   * local-created: 所有者をサーバーで確認できないまま作った、または旧い端末だけの履歴の取り込み。
+   */
+  origin: "online" | "local-created";
+}
+
+/** サーバーの受付。再送しても最初の受付が返る（出自を格上げしない）。 */
+export interface TodayAckReceipt {
+  /** サーバーが受け付けた時刻（ISO）。 */
+  serverAckedAt: string;
+  /** serverAckedAt の日本時間の日付（YYYY-MM-DD）。 */
+  serverDate: string;
+  /** server-online: 端末で作ってすぐ受け付けた。local-import: 端末だけの履歴・未送信の再送から取り込んだ。 */
+  origin: "server-online" | "local-import";
+}
+
+/** receipt が null なら未送信（端末だけ）。 */
+export interface TodayAckRecord {
+  input: TodayAckInput;
+  receipt: TodayAckReceipt | null;
 }
 
 // ───────────────────────── 出力 ─────────────────────────
@@ -164,6 +261,8 @@ export interface TodayRisk {
   hasMargin: boolean;
   /** リスク計算に使った銘柄（整列から落ちた銘柄は入らない）。 */
   tickers: string[];
+  /** tickers の円建ての構成比（評価額比、合計1）。2008年型（T5）が同じ構成比を当時に当てるために受ける。 */
+  weights: Record<string, number>;
   /** 共通期間の開始日・終了日と営業日数。 */
   commonStart: string | null;
   commonEnd: string | null;
@@ -273,4 +372,40 @@ export interface TodayBrief {
   theses: TodayThesisRow[] | null;
   /** 「確認した」で保存する現在の状態。判定不能のときは null（基準にしてはいけない）。 */
   snapshot: TodayBaselineState | null;
+  /**
+   * 価格の取得時刻の検査（§8.4）。computeTodayBrief は常に入れる。省略可なのは、手で組んだ brief（テスト・通知）との後方互換のため。
+   * 端末は preSettle・unknown の判定用の系列を `/api/stock?fresh=1` で1回だけ取り直す。
+   */
+  priceFetch?: TodayPriceFetch;
+}
+
+// ───────────────────────── T5 2008年型（長期データ） ─────────────────────────
+// 設計書 §6・§12 T5。計算は today-crisis.ts（純関数）。判定（computeTodayBrief）には入れない。
+
+/**
+ * 2008年型: 現在の構成比を 2007-01-01〜2009-12-31 に当てた仮想の資産曲線の、窓の中の最大の下落。
+ *   ok          … 全銘柄の長期系列が窓を覆っていて計算できた
+ *   pending     … 長期データを取得中
+ *   unavailable … 1銘柄でも足りない・取得できない（missing に銘柄と理由）。数字は出さない
+ */
+export interface TodayCrisis {
+  status: "ok" | "pending" | "unavailable";
+  /** 正の損失率（%）。ok のときだけ。 */
+  pct: number | null;
+  /** pct × 株式評価額（円）。ok のときだけ。 */
+  yen: number | null;
+  /** 山と谷の日付。下落が無ければ null。 */
+  peak: string | null;
+  trough: string | null;
+  /** 窓（固定）。 */
+  windowStart: string;
+  windowEnd: string;
+  /** 窓の中の共通日付の最初の日（資産曲線を 1 とした日）。ok のときだけ。 */
+  commonStart: string | null;
+  /** 窓の中の日次リターンの本数。ok のときだけ。 */
+  days: number | null;
+  /** 対象銘柄（TodayRisk.weights のキー）。 */
+  tickers: string[];
+  /** 足りない・取得できない銘柄と理由。start はその銘柄の長期系列の最初の日。 */
+  missing: { ticker: string; reason: string; start?: string }[];
 }
