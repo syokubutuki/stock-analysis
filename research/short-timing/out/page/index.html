@@ -1,0 +1,683 @@
+<title>銀行株 売り建て検証</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;700&family=Zen+Kaku+Gothic+New:wght@700;900&display=swap">
+<style>
+/* 配置: 読み物の1カラム（最大 880px）。図だけ紙面いっぱいに使い、図の直下に「その区間で何が起きたか」の時刻表を置く。 */
+:root {
+  --bg: #f4f5f8; --surface: #ffffff; --ink: #161a22; --ink-2: #4a5160; --ink-3: #7b8291; --rule: #dde0e7;
+  --band: rgba(196, 138, 30, 0.20); --band-solid: #f1e3c4;
+  --blue: #2a6fd6; --orange: #dd5f27; --accent: #5a4bd1; --gain: #17805b; --loss: #c5403b;
+  --candle-up: #ffffff; --candle-down: #4a5160;
+  --font-display: "Zen Kaku Gothic New", "Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif;
+  --font-body: "Noto Sans JP", "Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif;
+  --font-data: "IBM Plex Mono", "Consolas", "Menlo", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151b; --surface: #1a1e27; --ink: #eceef3; --ink-2: #b4bac6; --ink-3: #868d9b; --rule: #2c323d;
+    --band: rgba(214, 160, 60, 0.22); --band-solid: #4a3d22;
+    --blue: #5a9cf0; --orange: #ea7a45; --accent: #9a8ef2; --gain: #3dba8c; --loss: #ea6f69;
+    --candle-up: #1a1e27; --candle-down: #b4bac6; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --surface: #1a1e27; --ink: #eceef3; --ink-2: #b4bac6; --ink-3: #868d9b; --rule: #2c323d;
+  --band: rgba(214, 160, 60, 0.22); --band-solid: #4a3d22;
+  --blue: #5a9cf0; --orange: #ea7a45; --accent: #9a8ef2; --gain: #3dba8c; --loss: #ea6f69;
+  --candle-up: #1a1e27; --candle-down: #b4bac6; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15.5px; line-height: 1.85; }
+.wrap { max-width: 880px; margin: 0 auto; padding-block: 36px 72px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 44px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.35; }
+h1 { font-size: clamp(26px, 5vw, 36px); font-weight: 900; letter-spacing: 0.01em; }
+h2 { font-size: clamp(20px, 3.6vw, 25px); font-weight: 900; padding-top: 20px; border-top: 2px solid var(--ink); }
+h3 { font-size: 17px; font-weight: 700; }
+p { margin: 0; }
+.eyebrow { font-family: var(--font-data); font-size: 12px; letter-spacing: 0.08em; color: var(--ink-3); }
+.lead { font-size: 17px; line-height: 1.9; }
+.muted { color: var(--ink-2); }
+.small { font-size: 13px; color: var(--ink-2); line-height: 1.7; }
+section, header { display: flex; flex-direction: column; gap: 16px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; }
+nav a { color: var(--ink); text-decoration: none; border: 1px solid var(--rule); background: var(--surface); padding: 5px 13px; border-radius: 999px; font-size: 13.5px; }
+nav a:hover, nav a:focus-visible { border-color: var(--ink); outline: none; }
+ul, ol { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }
+li::marker { color: var(--ink-3); }
+strong { font-weight: 700; }
+.num { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+.pos { color: var(--gain); } .neg { color: var(--loss); }
+
+.steps { counter-reset: step; list-style: none; padding: 0; gap: 0; border-top: 1px solid var(--rule); }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 2.2em 1fr; gap: 4px 10px; padding: 11px 0; border-bottom: 1px solid var(--rule); }
+.steps li::before { content: counter(step); font-family: var(--font-data); font-weight: 500; color: var(--accent); font-size: 17px; line-height: 1.6; }
+.steps li > div { min-width: 0; }
+
+.panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13.5px; padding: 5px 12px; border: 0; background: var(--surface); color: var(--ink-2); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.btn { font: inherit; font-size: 13.5px; padding: 5px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.btn:hover { border-color: var(--ink); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: inherit; font-size: 13.5px; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: var(--ink); max-width: 100%; min-width: 0; flex: 1 1 240px; }
+label.check { font-size: 13.5px; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
+.chart { width: 100%; height: 420px; position: relative; }
+.chart.short { height: 340px; }
+.chart-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--ink-3); font-size: 13.5px; text-align: center; padding: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-2); align-items: center; }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+.sw.box { height: 12px; border-radius: 2px; }
+.readout { font-family: var(--font-data); font-size: 12.5px; color: var(--ink-2); min-height: 1.7em; }
+
+.timeline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.timeline > div { padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.timeline > div + div { border-left: 1px solid var(--rule); }
+.timeline .k { font-size: 12px; color: var(--ink-3); }
+.timeline .d { font-family: var(--font-data); font-size: 12.5px; color: var(--ink-2); }
+.timeline .v { font-family: var(--font-data); font-size: 19px; font-weight: 500; line-height: 1.3; }
+.timeline .n { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+.verdict { font-size: 14.5px; }
+@media (max-width: 640px) {
+  .timeline { grid-template-columns: 1fr 1fr; }
+  .timeline > div:nth-child(3) { border-left: 0; }
+  .timeline > div:nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .chart { height: 340px; } .chart.short { height: 300px; }
+}
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0; border-top: 1px solid var(--rule); }
+.facts > div { padding: 12px 14px 12px 0; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 2px; }
+.facts .v { font-family: var(--font-data); font-size: 24px; font-weight: 500; line-height: 1.25; }
+.facts .n { font-size: 13px; color: var(--ink-2); line-height: 1.6; }
+
+.bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 7px 12px; align-items: center; font-size: 13.5px; }
+.bars .track { position: relative; height: 18px; }
+.bars .track::before { content: ""; position: absolute; left: 16%; top: -3px; bottom: -3px; width: 1px; background: var(--ink-3); }
+.bars .bar { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; }
+.bars .bar.neg { background: var(--loss); } .bars .bar.pos { background: var(--gain); }
+.bars .lab { color: var(--ink-2); white-space: nowrap; }
+.bars .val { font-family: var(--font-data); text-align: right; white-space: nowrap; }
+.bars .val small { color: var(--ink-3); font-size: 12px; }
+
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; }
+thead th { font-weight: 500; color: var(--ink-3); font-size: 12.5px; border-bottom: 1px solid var(--ink-3); }
+td.wrapcell, th.wrapcell { white-space: normal; text-align: left; min-width: 12em; }
+.note { border-left: 3px solid var(--accent); padding: 4px 0 4px 14px; }
+.fix { border-left: 3px solid var(--loss); padding: 4px 0 4px 14px; }
+footer { font-size: 12.5px; color: var(--ink-3); border-top: 1px solid var(--rule); padding-top: 14px; line-height: 1.7; }
+</style>
+
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">2026-11-24 の終値まで ／ 三菱UFJ・三井住友・みずほ</div>
+  <h1>銀行株の売り建て検証で分かったこと</h1>
+  <p class="lead">下落局面に限って売り建てても、<strong>建てるタイミングと保有期間の「最適」は見つかりませんでした。</strong>過去の成績で選んだやり方は、その後の期間で負けています。それでも注文を出すときに知っておく価値のある性質は、いくつか残りました。</p>
+  <nav aria-label="ページ内の移動">
+    <a href="#timing">株価が戻った後、とはいつか</a>
+    <a href="#night-day">夜間と日中</a>
+    <a href="#buy">買い側</a>
+    <a href="#short-term">1〜3日の売買と利確</a>
+    <a href="#hold">買いで持っている場合</a>
+    <a href="#all">分かったこと全部</a>
+  </nav>
+  <p class="small">ここにあるのは過去のデータの分布です。予測でも、売買の勧めでもありません。株価は配当調整済みなので、古い日付ほど当時の実際の値段より低く表示されます。</p>
+</header>
+
+<section id="timing">
+  <h2>「トレンドが終わるまで持つ」が負けるのは、株価が戻った後に買い戻すから</h2>
+  <p>この規則は「下落局面と判定された朝は寄りで売り、判定が消えた朝の寄りで買い戻す」です。負ける理由は、判定の仕組みそのものにあります。</p>
+  <ol class="steps">
+    <li><div><strong>判定は前日の終値で決まります。</strong>終値が20日線と50日線の両方より下にあり、両方の線が下向きなら「下落局面」です。</div></li>
+    <li><div><strong>判定が消えるには、株価が上がる必要があります。</strong>380区間のうち341区間（90%）は、終値が20日線の上に戻ったことで判定が消えました。</div></li>
+    <li><div><strong>消えたと分かるのは、戻った日の引け後です。</strong>買い戻せるのは翌朝の寄りになります。</div></li>
+    <li><div><strong>つまり買い戻しは、安値の日ではなく、安値から戻りきった日の翌朝です。</strong>下の図で、▼（売り）と▲（買い戻し）の高さを比べてください。</div></li>
+  </ol>
+
+  <div class="panel">
+    <div class="controls">
+      <div class="seg" role="group" aria-label="銘柄">
+        <button type="button" id="tk-8306" data-tk="8306.T" aria-pressed="true">三菱UFJ</button>
+        <button type="button" id="tk-8316" data-tk="8316.T" aria-pressed="false">三井住友</button>
+        <button type="button" id="tk-8411" data-tk="8411.T" aria-pressed="false">みずほ</button>
+      </div>
+      <button type="button" class="btn" id="run-prev" aria-label="前の区間">← 前の区間</button>
+      <button type="button" class="btn" id="run-next" aria-label="次の区間">次の区間 →</button>
+      <select id="run-select" aria-label="区間を選ぶ"></select>
+      <label class="check"><input type="checkbox" id="run-long"> 5日以上続いた区間だけ</label>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span class="key"><span class="sw box" style="background:var(--band-solid)"></span>下落局面と判定された日</span>
+      <span class="key"><span class="sw" style="background:var(--blue)"></span>20日線</span>
+      <span class="key"><span class="sw" style="background:var(--orange)"></span>50日線</span>
+      <span class="key">▼ 売り（その日の寄り）</span>
+      <span class="key" style="color:var(--accent)">▲ 買い戻し（寄り）</span>
+    </div>
+    <div class="readout" id="main-readout"></div>
+    <div class="chart" id="main-chart"><div class="chart-msg" id="main-msg">図を読み込んでいます…</div></div>
+    <div class="timeline" id="run-timeline"></div>
+    <p class="verdict" id="run-verdict"></p>
+    <p class="small">図は指やマウスで左右に動かせ、拡大・縮小もできます。網かけは全期間に表示しています。ローソク足は白が上昇、濃い色が下落です。</p>
+  </div>
+
+  <h3>380区間をまとめると</h3>
+  <div class="facts">
+    <div><span class="v">96%</span><span class="n">判定が消える前日は、上昇日でした（中央値で1日 +2.0%）。</span></div>
+    <div><span class="v">+3.4%</span><span class="n">いちばん安い終値から買い戻し値までの戻り（中央値）。5日以上続いた区間では +6.3%。</span></div>
+    <div><span class="v">3営業日</span><span class="n">いちばん安い終値から買い戻しまでの日数（中央値）。</span></div>
+    <div><span class="v">92%</span><span class="n">5日以上続いた194区間で、初日の売りの含み益のうち買い戻しまでに消えた割合（中央値）。</span></div>
+  </div>
+  <p>5日以上続いた区間では、株価は初日の売値からいったん5.1%下がり（中央値）、そこから6.3%戻ってから買い戻しになっています。半分の区間（49%）は、買い戻し値が初日の売値より上でした。</p>
+
+  <h3>延べ3,245回の売りを、判定が消えるまでの日数で分けると</h3>
+  <div class="bars" id="bucket-bars"></div>
+  <p>全体の平均は <span class="num neg">−1.03%</span>、勝率は31%です（費用を引く前）。勝つのは、売ってから判定が21日以上続いた12%の取引だけでした。10日以内に判定が消えた64%の取引は平均 −1.8〜−4.7% で、勝ちが負けを埋められません。どの朝が「21日以上続く局面」の朝なのかは、その時点では分かりません。</p>
+</section>
+
+<section id="night-day">
+  <h2>夜間と日中に分けると</h2>
+  <p>売りの損益を、<strong>夜間</strong>（前日の引け→当日の寄り）と<strong>日中</strong>（寄り→引け）に分けました。下の線は、毎日その時間帯だけ売り持ちしたときの累積です。線が下がるほど売りの損です。</p>
+  <div class="panel">
+    <div class="controls">
+      <div class="seg" role="group" aria-label="対象の日">
+        <button type="button" id="nd-all" data-mode="all" aria-pressed="true">全部の日</button>
+        <button type="button" id="nd-reg" data-mode="reg" aria-pressed="false">下落局面の日だけ</button>
+      </div>
+    </div>
+    <div class="legend" id="nd-legend"></div>
+    <div class="chart short" id="nd-chart"><div class="chart-msg" id="nd-msg">図を読み込んでいます…</div></div>
+    <p class="small">3社の平均、対数での累積、費用を引く前。「下落局面の日だけ」は、それ以外の日を横ばいとして足しています。</p>
+  </div>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>売りの1日あたり損益</th><th>夜間</th><th>日中</th><th class="wrapcell">読み方</th></tr></thead>
+      <tbody>
+        <tr><td>全部の日（6,589日）</td><td class="neg">−8.1 ± 1.8bp</td><td class="pos">+4.7 ± 2.0bp</td><td class="wrapcell">どちらも0から離れている</td></tr>
+        <tr><td>下落局面の日（1,775日）</td><td>−3.7 ± 4.8bp</td><td>+5.2 ± 5.5bp</td><td class="wrapcell">どちらも0と区別できない</td></tr>
+        <tr><td>それ以外の日（5,750日）</td><td class="neg">−9.2 ± 1.8bp</td><td class="pos">+4.5 ± 2.0bp</td><td class="wrapcell">どちらも0から離れている</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">1bp は 0.01% です。± は標準誤差で、平均 ± その2倍が0をまたぐなら「あるとは言えない」と読みます。</p>
+
+  <ul>
+    <li><strong>確かなのは「夜間に上がる」ことです。</strong>全部の日で見ると、3つの時代（2000–2012／2013–2019／2020–2026）で売りの夜間は −8.6／−7.1／−8.6bp と安定しています。</li>
+    <li><strong>「日中に下がる」は2012年までの性質でした。</strong>売りの日中は +9.6 → +4.5 → −2.4bp と消えています。図の「全部の日」で、日中の線が2012年頃から横ばいになるのが見えます。</li>
+    <li><strong>下落局面の日だけに絞ると、夜間も日中もはっきりしません。</strong>銘柄で符号が割れ（三菱UFJは逆）、2013年以降は時代でも割れます。</li>
+    <li><strong>長く持つと、夜間の分が積み上がります。</strong>20〜60日持つと保有期間の大半は局面が終わった後の日になり、そこでは夜間の上昇がいつもの大きさで続くためです。</li>
+  </ul>
+
+  <h3>下落局面の朝に売って、そのまま持ったときの内訳</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>保有日数</th><th>夜間の分</th><th>日中の分</th><th>合計</th></tr></thead>
+      <tbody>
+        <tr><td>1日</td><td>−0.06%</td><td>+0.05%</td><td>−0.00%</td></tr>
+        <tr><td>5日</td><td>−0.27%</td><td>+0.25%</td><td>−0.02%</td></tr>
+        <tr><td>10日</td><td>−0.67%</td><td>+0.45%</td><td>−0.22%</td></tr>
+        <tr><td>20日</td><td>−1.62%</td><td>+1.16%</td><td>−0.46%</td></tr>
+        <tr><td>40日</td><td>−3.33%</td><td>+2.26%</td><td>−1.07%</td></tr>
+        <tr><td>60日</td><td>−5.27%</td><td>+3.89%</td><td>−1.38%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">3社・延べ約3,200回・対数・費用を引く前。</p>
+  <p class="fix"><strong>訂正。</strong>最初の報告では「下落局面の中で、下げは日中に出て夜間は上がる（日中 +5.2bp、夜間 −3.7bp）」と書きました。誤差を付けて集計し直すと、この2つの数字は0と区別できませんでした。上の表と箇条書きが正しい内容です。</p>
+  <p class="fix"><strong>追記（11/26）。</strong>2007年10月〜2009年6月の日足は、始値が前日の終値と同じになっている日が約46%ありました（ほかの期間は約9%）。この期間を除いて集計し直しても、「全部の日で夜間に上がる」は変わりません（売り方から見て1日 −0.07%、誤差 ±0.02%）。「日中に下げる」は +0.04% から +0.03% に弱まり、0と区別できなくなります。上の図と表はこの期間を含んだままです。</p>
+</section>
+
+<section id="buy">
+  <h2>買い側：下落局面の中で買っても、いつ買うのと変わらない</h2>
+  <p>売りと同じ手続きを、買いに向きを変えて回しました（11/26 追加）。3社・2005年9月〜2026年11月、寄りで買い、決めた日数の後の寄りで売る。往復の費用 0.10% を引いた後、1回あたりの平均です。</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>持つ日数</th><th>下落局面の日に買う</th><th>いつでも買う</th><th>差</th><th>差の誤差の幅（95%）</th></tr></thead>
+      <tbody>
+        <tr><td>当日中</td><td>−0.12%</td><td>−0.14%</td><td>+0.02%</td><td>−0.08 〜 +0.11%</td></tr>
+        <tr><td>1日</td><td>−0.05%</td><td>−0.05%</td><td>0.00%</td><td>−0.11 〜 +0.11%</td></tr>
+        <tr><td>3日</td><td>+0.05%</td><td>+0.04%</td><td>+0.02%</td><td>−0.32 〜 +0.33%</td></tr>
+        <tr><td>5日</td><td>+0.15%</td><td>+0.13%</td><td>+0.02%</td><td>−0.55 〜 +0.54%</td></tr>
+        <tr><td>20日</td><td>+1.32%</td><td>+0.73%</td><td>+0.59%</td><td>−0.97 〜 +2.15%</td></tr>
+        <tr><td>60日</td><td>+3.57%</td><td>+2.43%</td><td>+1.14%</td><td>−2.14 〜 +4.59%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>3日以上持てばプラスですが、いつ買っても同じだけプラスです。</strong>銀行株がこの20年上がってきた分で、下落局面を選んだことの上乗せではありません。差はどの日数でも0と区別できません。</li>
+    <li>データを2000年からに広げると、差の向きが逆になります（5日で −0.15%、20日で −0.65%）。調べる期間で向きが入れ替わる差は、性質とは呼べません。</li>
+    <li>条件40通り × 持ち方23通りのいちばん良い組み合わせも、もともと差が無いデータから普通に出る水準でした。</li>
+    <li>過去の成績で選んだ組み合わせは、その後「同じ日数でいつでも買う」に1回あたり2.6%負けました（365回）。</li>
+    <li>「判定が消えるまで持つ買い」は勝率68%・平均 +0.97% ですが、これは「株価が戻ったら売る」という止め方の形です。売り側の勝率31%をひっくり返しただけで、有利さの証拠ではありません。</li>
+    <li>いまと同じ型（長期は上昇中・局面入り3〜5日目、約200回）から買った場合: 5日で平均 −0.21%（勝率48%）、20日で +1.84%（勝率63%）。いつでも買う場合は +0.19%、+0.99% です。</li>
+  </ul>
+  <p class="small">調べ方の限界: 下落局面の日に1日0.20%以上の上乗せがあれば、8〜9割の確率で見えていました。0.10%以下なら、あっても見えません。</p>
+</section>
+
+<section id="short-term">
+  <h2>1〜3日の売買と利確：平均は変わらず、勝ち方の形だけ変わる</h2>
+  <p>下落局面の日の寄りで売り、建値から決めた幅だけ下がったら指値で買い戻す（利確）。届かなければ、決めた日数の後の寄りで返す。3社・2,383回（2006年〜2026年）、費用と貸株料を引いた後です。</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>最長で持つ日数</th><th>利確なし</th><th>1%で利確</th><th>2%で利確</th><th>3%で利確</th></tr></thead>
+      <tbody>
+        <tr><td>当日中</td><td>−0.09%（勝率46%）</td><td>−0.06%（54%）</td><td>−0.07%（47%）</td><td>−0.08%（46%）</td></tr>
+        <tr><td>1日</td><td>−0.15%（44%）</td><td>−0.15%（57%）</td><td>−0.16%（47%）</td><td>−0.15%（45%）</td></tr>
+        <tr><td>2日</td><td>−0.22%（45%）</td><td>−0.23%（64%）</td><td>−0.24%（51%）</td><td>−0.23%（47%）</td></tr>
+        <tr><td>3日</td><td>−0.29%（45%）</td><td>−0.28%（68%）</td><td>−0.33%（54%）</td><td>−0.29%（49%）</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>利確の幅11通り・損切り3通り・日数4通りの124の規則のうち、費用の後でプラスになったものは0でした。</strong></li>
+    <li><strong>利確を付けても、1回あたりの平均は変わりません。</strong>同じ建玉どうしで比べた差は、3日・1%で +0.01%（誤差の幅 −0.25 〜 +0.24%）です。</li>
+    <li><strong>変わるのは形です。</strong>3日・1%の利確で、勝率は45%から68%に上がります。その代わり、勝ちの平均は +2.80% から +1.00% に小さくなり、負けの平均は −2.80% から −2.96% とほぼそのまま残ります。</li>
+    <li>利確した後の株価は半々でした。3日・2%の利確948回のうち、49%はその後戻り（利確が正解、平均2.6%）、51%はさらに下げました（取り逃し、平均2.7%）。</li>
+    <li>2%で利確しても、過去最悪の1回（−22.4%）はそのまま残ります。利確は下げたときに降りる規則なので、上がったときの損は減りません。</li>
+    <li>損切りを足しても平均は良くなりません（利確1%・損切り1%で1回あたり −0.20 〜 −0.22%）。</li>
+  </ul>
+
+  <h3>回数を増やすとどうなるか（1銘柄を1玉で回した場合）</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>規則</th><th>年あたりの回数</th><th>利確で終わる割合</th><th>年あたりの損益</th><th>うち費用</th></tr></thead>
+      <tbody>
+        <tr><td>最長3日・利確なし</td><td>15回</td><td>—</td><td>−4.1%</td><td>1.7%</td></tr>
+        <tr><td>最長3日・2%で利確</td><td>18回</td><td>42%</td><td>−5.8%</td><td>2.0%</td></tr>
+        <tr><td>最長3日・1%で利確</td><td>23回</td><td>66%</td><td>−6.7%</td><td>2.5%</td></tr>
+        <tr><td>毎日建て直す（1日）</td><td>41回</td><td>—</td><td>−5.9 〜 −6.5%</td><td>4.2%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>回数を増やすほど、費用の分だけ悪くなります。</strong>最長3日・1%の利確は、20年のうちプラスの年が2年でした。</li>
+    <li>利確に届く割合は下がってきています（当日中・1%: 2012年まで46% → 2019年以降30%）。</li>
+    <li>いまと同じ型（長期は上昇中・局面入り3〜5日目、約177回）での売り: 1日で平均 −0.33%（勝率40%）。3日・2%の利確で −0.28%（利確に届くのは35%、勝率50%、悪いほうの5%で −4.7%、最悪 −13.8%）。</li>
+    <li>買いの利確だけは、日をまたぐとはっきり損でした（1日・1%の利確で1回あたり −0.07%）。利確した日の夜に株価が平均 +0.19〜0.22% 上がっていて（ふだんの夜は +0.09%）、それを取り逃すためです。</li>
+  </ul>
+  <p class="small">利確の約定は日足の高値・安値で判定しています。指値ちょうどで約定した扱いなので、少し甘い見積もりです。指値を0.10%突き抜けたときだけ約定とすると、1回あたり0.01〜0.06%悪くなります。場中の値動きの順序は日足では分かりません。</p>
+  <p class="fix"><strong>データの欠陥。</strong>2007年10月〜2009年6月の日足は、3社とも高値・安値が潰れていました（高値と安値が始値か終値と同じ日が76〜89%）。この期間は場中の利確を判定できないので、この節の数字からは除いてあります。除かずに計算すると「利確は必ず損」という誤った結果になります。</p>
+</section>
+
+<section id="hold">
+  <h2>買いで持っている場合：判定で売って買い直しても、守れていない</h2>
+  <p>下落局面で買いの持ち高を持っているときの材料を、2つの表にしました（11/26 追加）。3社・各社の上場来（2000〜2005年から2026年11月）。税金は入れていません。</p>
+
+  <h3>持ち続ける場合と、「下落局面の日は持たない」場合</h3>
+  <p>規則: 下落局面と判定された朝の寄りで売り、判定が消えた朝の寄りで買い直す（売買のたびに 0.05%）。</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th></th><th>年あたりの伸び<br>持ち続ける → 規則</th><th>いちばん深い下落<br>持ち続ける → 規則</th><th>値動きの荒さ<br>持ち続ける → 規則</th><th>売って買い直す回数</th></tr></thead>
+      <tbody>
+        <tr><td>三菱UFJ</td><td>+6.5% → +6.6%</td><td>−82% → −87%</td><td>36% → 31%</td><td>年5.1回</td></tr>
+        <tr><td>三井住友</td><td>+7.2% → +6.3%</td><td>−83% → −88%</td><td>41% → 34%</td><td>年5.4回</td></tr>
+        <tr><td>みずほ</td><td>+11.7% → +10.5%</td><td>−88% → −86%</td><td>38% → 33%</td><td>年5.5回</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>年あたりの伸びは変わりません。</strong>3社とも、差は0と区別できませんでした。</li>
+    <li><strong>いちばん深い下落は守れていません。</strong>3社のうち2社で、かえって深くなりました。判定が消えるのは株価が戻った後なので、底からの戻りの初めを取り逃すためです。</li>
+    <li>効いたのは2013〜2019年だけでした（三菱UFJで −53% → −38%）。2012年までは伸びも下落も悪化し（同 −82% → −87%）、2020年以降はほぼ同じです。時代で結果が割れます。</li>
+    <li>荒さは5〜7ポイント下がります。持っていない日が2割あるためで、同じ効果は持ち高を最初から8割にしても得られます。</li>
+    <li>「長期も下向きのときだけ売る」「いまと同じ型のときだけ売る」に絞っても、「寄りではなく引けで売買する」に変えても、同じ結果でした。</li>
+    <li>年5回の売り買いです。利益の出ている株なら、売るたびに税金がかかります（この表には入っていません）。</li>
+  </ul>
+
+  <h3>その日の寄りから20営業日、持ち続けた場合</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>その日の状態</th><th>20日後の真ん中</th><th>悪いほうの5%</th><th>途中で −10% 以下</th><th>途中で −20% 以下</th><th>この先20日の荒さ</th></tr></thead>
+      <tbody>
+        <tr><td>全部の日（17,502）</td><td>+1.0%</td><td>−14.5%</td><td>17%</td><td>3.9%</td><td>26%</td></tr>
+        <tr><td>下落局面の日（3,214）</td><td>+1.9%</td><td>−18.9%</td><td>23%</td><td>6.9%</td><td>29%</td></tr>
+        <tr><td>　うち長期は上向き＝いまの型（954）</td><td>+2.8%</td><td>−11.4%</td><td>8%</td><td>3.8%</td><td>23%</td></tr>
+        <tr><td>　うち長期も下向き（2,156）</td><td>+1.7%</td><td>−20.3%</td><td>29%</td><td>8.7%</td><td>36%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">括弧内は日数（3社の合計）。「途中」は期間内の終値のいちばん安いところ。保有期間が重なる日を数えているので、割合は目安です。</p>
+  <ul>
+    <li><strong>真ん中は変わりません。</strong>下落局面の日から持っても、20日後の真ん中は +1〜3% で、ふだんより低くはありません。</li>
+    <li><strong>違うのは悪いほうの裾で、それは「長期も下向き」のときの分です。</strong>荒さもそのときに高くなります（36% 対 26%）。</li>
+    <li><strong>いまと同じ型（長期は上向き）は、「ふだんは浅く、たまに急落の入口」でした。</strong>18年のうち16年は、途中で −10% 以下になる割合がふだんの日より低いか同じでした。残る2年（2016年・2020年）は、この型の日のほぼ全部がそこまで下げています。</li>
+    <li>途中で −20% 以下になったこの型の36日は、全部が2016年1〜2月と2020年2〜3月の2回に入ります。2020年以降だけで見ると、−20% 以下は 7.8%（ふだんの日は 3.3%）で、ふだんより多くなります。</li>
+  </ul>
+  <p class="fix"><strong>訂正。</strong>先に「いまと同じ型に限ると、裾はふだんの日より厚くない」と答えましたが、全期間を混ぜた数字だけを見た言い方でした。年で割ると「ほとんどの年は浅いが、2回は急落の入口だった」が正しいです。その2回を事前に見分けられるかは、調べていません。</p>
+
+  <h3>ここから言えること</h3>
+  <ul>
+    <li>下落局面の判定は、この先の方向を教えません。判定で売って買い直しても、伸びも下落の深さも良くなりませんでした。</li>
+    <li>判定が教えるのは裾の厚さで、安定して厚いのは「長期も下向き」のときです。</li>
+    <li>動かせるのは持ち高の大きさです。決める材料は「予想」ではなく、「いくらまでの下げなら持っていられるか」と上の表の裾の比較になります。</li>
+  </ul>
+  <p class="small">この2つの表は、同じ仕様から別々に実装した2本のプログラムで全行一致を確認しました。税・口座の種類・買値・投資期間は入っていないので、個別の最適な行動はここからは出ません。</p>
+</section>
+
+<section id="all">
+  <h2>このセッションで分かったこと全部</h2>
+
+  <div class="stack">
+    <h3>1. いまの状態（2026-11-24 の終値時点）</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th></th><th>三菱UFJ</th><th>三井住友</th><th>みずほ</th><th>銀行業ETF（1615）</th></tr></thead>
+        <tbody>
+          <tr><td>下落局面に入ってから</td><td>5日目</td><td>5日目</td><td>3日目</td><td>5日目</td></tr>
+          <tr><td>60日高値から</td><td>−15.8%</td><td>−14.0%</td><td>−13.4%</td><td>−15.3%</td></tr>
+          <tr><td>11/24 の騰落</td><td>+4.3%</td><td>+3.6%</td><td>+5.3%</td><td>+3.8%</td></tr>
+          <tr><td>終値と20日線の差</td><td>−5.8%</td><td>−3.7%</td><td>−0.4%</td><td>−4.1%</td></tr>
+          <tr><td>短期の値動きの荒さ（長期比）</td><td>1.65倍</td><td>1.51倍</td><td>1.54倍</td><td>1.62倍</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li>短期（20日線）と中期（50日線）は下落、長期（200日線）は上向きのままです。4銘柄とも「長期は上昇中の短期調整」の型です。</li>
+      <li><strong>この型は、過去の売りにとっていちばん悪い型でした。</strong>20日保有で平均 −1.51%（勝率33%）、60日保有で −5.98%（勝率30%）。</li>
+      <li>みずほは終値が20日線のすぐ下にあり、少し上がれば下落局面の判定が消えます。</li>
+      <li>経過日数や下げの深さまで揃えると、過去の似た日は8〜47日しかありません。</li>
+    </ul>
+  </div>
+
+  <div class="stack">
+    <h3>2. 結論</h3>
+    <ol>
+      <li><strong>最適なタイミング・保有期間は見つかりませんでした。</strong>条件40通り × 建て方と保有期間23通りを調べましたが、いちばん良い組み合わせでも、もともと差が無いデータから普通に出る水準でした。</li>
+      <li><strong>過去の成績で選ぶと、その後は負けました。</strong>毎年それまでの成績で最良の組み合わせを選び翌年に使うと、1回あたり −0.26%（487回）。2018年までの上位10個のうち、2019年以降もプラスだったのは1個だけです。</li>
+      <li><strong>下落局面に限っても、機械的な売りは費用を引くと負けです。</strong>日計りから60日保有まで、すべての保有期間でマイナスでした（往復0.10%の売買費用と年1.15%の貸株料を前提）。</li>
+      <li><strong>「下落局面だから売りが有利」という証拠もありません。</strong>下落局面の中の売りと、いつでも売る場合との差は、統計的に区別できませんでした。10日以上持つと、下落局面の中のほうが悪くなります。</li>
+      <li><strong>ただし「有利さはゼロ」とまでは言えません。</strong>この検証で見つけられるのは、下落局面の日に1日あたり0.20%以上の下げ傾向がある場合からです。0.10%以下の傾向は、あっても見えません。</li>
+    </ol>
+  </div>
+
+  <div class="stack">
+    <h3>3. 注文を出すときの性質</h3>
+    <p><strong>保有期間は、長いほど悪い。</strong>山（ここがいちばん良いという日数）はありません。</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>保有日数</th><th>1回あたりの損益（費用後）</th><th class="wrapcell">保有中に売値より上がった幅（半分の取引はこれ以上）</th><th>10%以上の逆行が出た割合</th></tr></thead>
+        <tbody>
+          <tr><td>1日</td><td>−0.15%</td><td class="wrapcell">0.9%</td><td>1.0%</td></tr>
+          <tr><td>5日</td><td>−0.37%</td><td class="wrapcell">2.6%</td><td>8.5%</td></tr>
+          <tr><td>20日</td><td>−1.61%</td><td class="wrapcell">6.6%</td><td>32.9%</td></tr>
+          <tr><td>60日</td><td>−4.05%</td><td class="wrapcell">11.9%</td><td>57.2%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li><strong>踏み上げ（売値からの逆行）は大きい。</strong>5日持つと4回に1回は売値から5%以上、20日持つと3回に1回は10%以上逆行しました。過去最大は5日で37.7%、60日で96.4%です。</li>
+      <li><strong>逆行した売りは、ほとんど戻りません。</strong>5%以上逆行した取引が最後に勝った割合は、5日保有で8.8%、20日保有で19.2%です。</li>
+      <li><strong>下落局面は短い。</strong>長さの中央値は11〜13営業日で、約3割は5日以内に終わります。約半数は、終わったときの株価が始まったときより上でした。</li>
+      <li><strong>下落局面の初日に、あと何日続くかは分かりません。</strong>10日以上続く確率は約52%、20日以上は約23%でした（三菱UFJ）。</li>
+      <li><strong>利確・損切りを入れても、決まった日数で返すのと大差はありませんでした。</strong>「トレンドが終わるまで持つ」は、いちばん悪い部類です（上の図）。</li>
+      <li><strong>売りが最も負けにくいのは日計りでした。</strong>ただし費用を引く前で +0.04% しかなく、費用で消えます。</li>
+    </ul>
+  </div>
+
+  <div class="stack">
+    <h3>4. 時間とともに変わったこと</h3>
+    <ul>
+      <li><strong>局面の中での並びは、2019年以降に逆転しました。</strong>全期間では「局面入り4〜10日目に建てて短く持つとプラス、21日目以降は全部マイナス」でした。ところが4〜5日目に建てて5日保有は、2018年まで +1.20%（219回）、2019年以降は −1.05%（69回）です。</li>
+      <li><strong>いちばん良い保有日数は安定しません。</strong>経過日数ごとに1日から20日まで動きます。</li>
+      <li><strong>局面が長引いてからの売りは悪い。</strong>これだけは一貫しています（21日目以降）。ただし長い局面にしか現れない日なので、数は多くありません。</li>
+      <li><strong>売りがはっきりプラスだったのは2000〜2005年だけです。</strong>20日保有の平均は、2000–2005年 +2.30%、2006–2012年 −0.37%、2013–2019年 −1.71%、2020–2026年 −0.59%。1年ごとに見てプラスだったのは26年中6年でした。</li>
+      <li><strong>直近5年（2022〜2026年）が全期間で最悪です。</strong>20日保有で −5.45%。上昇相場の中の調整が、戻され続けた時期です。</li>
+      <li><strong>以前良かった条件ほど、その後は悪い。</strong>2018年までの成績順位と2019年以降の順位は、逆向きの関係でした（相関 −0.28）。</li>
+    </ul>
+  </div>
+
+  <div class="stack">
+    <h3>5. 条件による違い（どれも、偶然で説明できる範囲）</h3>
+    <ul>
+      <li>曜日：月・火に建てた売りは悪く、木・金は2日以内ならプラス。5日持つと差は消えます。</li>
+      <li>戻りの日（直近3日が上昇）に建てると5日保有で +0.90%、続落中に建てると −0.22%。</li>
+      <li>短期の値動きが荒いときは20日保有で +1.66%、穏やかなときは −2.38%。</li>
+      <li>前夜の米国株（S&amp;P500、米地銀ETF）の上げ下げによる差は ±0.15% 程度。</li>
+      <li><strong>「木曜の寄りで売り、2営業日後の寄りで買い戻す」</strong>だけが偶然の範囲の縁まで来ました（579回、+0.57%）。ただし時代ごとに +0.65 → +0.52 → +0.38% と縮み、3日持つと +0.34%、5日持つと −0.04% と消えます。発見としては扱っていません。</li>
+      <li>851通りのうち、売りに不利な側で目立つものは48個、有利な側は1個でした。</li>
+    </ul>
+  </div>
+
+  <div class="stack">
+    <h3>6. どこまで言えるか</h3>
+    <p>わざと「売りが有利になる傾向」を埋め込んだ作り物のデータで、同じ手続きがそれを見つけられるかを測りました。</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>埋め込んだ傾向（下落局面の日、1日あたり）</th><th>見つけられた割合</th><th class="wrapcell">意味</th></tr></thead>
+        <tbody>
+          <tr><td>0.40%</td><td>100%</td><td class="wrapcell">あれば必ず見えていた</td></tr>
+          <tr><td>0.20%</td><td>41〜81%</td><td class="wrapcell">あれば、たぶん見えていた</td></tr>
+          <tr><td>0.10%</td><td>3〜25%</td><td class="wrapcell">あっても見えない</td></tr>
+          <tr><td>0.05%</td><td>1〜6%</td><td class="wrapcell">あっても見えない</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>「1日 0.20% 以上の有利さは無い」とは言えます。「1日 0.10% 以下」は、有利でも不利でも、この検証では分かりません。実測値は売りに不利な側に寄っています。</p>
+  </div>
+
+  <div class="stack">
+    <h3>7. 入れていないもの</h3>
+    <ul>
+      <li>逆日歩、空売りの価格規制、寄りで約定できない日。どれも売りに不利な方向です。</li>
+      <li>場中の時刻（寄り後何分で建てるか）。日足だけで調べています。</li>
+      <li>2007年10月〜2009年6月（日足の高値・安値が潰れている期間）を除いた、売り側全体の計算のやり直し。除いたのは1〜3日の売買の節だけです。</li>
+      <li>消えた銀行。残った3社だけを見ています。</li>
+      <li>2000〜2006年に数日ある祝日の誤った行と、出来高ゼロの日は、取引に含まれたままです。</li>
+    </ul>
+  </div>
+
+  <div class="stack">
+    <h3>8. 途中で見つかった間違い</h3>
+    <ul>
+      <li><strong>売りの損益を対数で測ると、実際より良く見えます。</strong>20日保有で0.60%の差が出ました。実際の損益で測り直しています。</li>
+      <li><strong>最初に指定した検定の1つは甘すぎました。</strong>いちばん良い組み合わせが「偶然では0.6%しか起きない発見」に見えましたが、正しく測ると50%（ちょうど真ん中）でした。</li>
+      <li><strong>取引回数の違う方法を合計の損益で比べると、回数の差を測ってしまいます。</strong>1回あたりの平均で比べ直しました。</li>
+      <li><strong>夜間と日中の性質を、誤差を付けずに書きました。</strong>上の「夜間と日中に分けると」で訂正しています。</li>
+    </ul>
+    <p class="note">作業は3つに分けました。データの取得と検品、売買の計算、統計の検定です。売買の計算と検定は、同じ仕様書だけを渡して別々に作らせ、20項目の数字がすべて一致することを確かめています。</p>
+  </div>
+</section>
+
+<footer>
+  対象：三菱UFJ（8306）・三井住友（8316）・みずほ（8411）、補助に銀行業ETF（1615）。期間：銘柄により2000〜2005年から2026-11-24まで。下落局面の定義：前日までの終値が20日線・50日線を下回り、20日線が10営業日前より低く、50日線が20営業日前より低い。費用：往復0.10%、貸株料 年1.15%。
+</footer>
+
+</div>
+
+<script src="https://unpkg.com/lightweight-charts@5.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+(function () {
+  "use strict";
+  var LC = window.LightweightCharts;
+  var $ = function (id) { return document.getElementById(id); };
+  var css = function (n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); };
+  var yen = function (v) { return Math.round(v).toLocaleString("ja-JP") + "円"; };
+  var pct = function (v, d) { d = d == null ? 1 : d; return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d) + "%"; };
+  var cls = function (v) { return v > 0 ? "pos" : v < 0 ? "neg" : ""; };
+  var jdate = function (s) { var a = s.split("-"); return a[0] + "/" + (+a[1]) + "/" + (+a[2]); };
+  var tkey = function (t) { return typeof t === "string" ? t : t && t.year ? t.year + "-" + String(t.month).padStart(2, "0") + "-" + String(t.day).padStart(2, "0") : ""; };
+
+  /* ---- 判定が消えるまでの日数ごとの平均（全3,245回） ---- */
+  var BUCKETS = [["1日", 380, -1.8, 22], ["2〜3日", 546, -4.0, 10], ["4〜5日", 408, -4.7, 7], ["6〜10日", 741, -3.5, 15], ["11〜20日", 776, -0.5, 46], ["21〜40日", 382, 10.7, 94], ["41〜60日", 12, 28.8, 100]];
+  $("bucket-bars").innerHTML = BUCKETS.map(function (b) {
+    var w = Math.abs(b[2]) / 29 * 84, left = b[2] < 0 ? 16 - w : 16;
+    return '<span class="lab">' + b[0] + '</span><span class="track"><span class="bar ' + (b[2] < 0 ? "neg" : "pos") + '" style="left:' + left + "%;width:" + w + '%"></span></span>' +
+      '<span class="val ' + cls(b[2]) + '">' + pct(b[2]) + ' <small>勝率' + b[3] + "%・" + b[1].toLocaleString("ja-JP") + "回</small></span>";
+  }).join("");
+
+  function fail(id, msg) { var el = $(id); if (el) { el.hidden = false; el.textContent = msg; } }
+  if (!LC) { fail("main-msg", "図の部品を読み込めませんでした。数字と説明は下にそのままあります。"); fail("nd-msg", "図の部品を読み込めませんでした。"); return; }
+
+  function baseOpts() {
+    return {
+      autoSize: true,
+      layout: { background: { color: "transparent" }, textColor: css("--ink-2"), fontFamily: css("--font-data"), fontSize: 11, attributionLogo: false },
+      grid: { vertLines: { color: "transparent" }, horzLines: { color: css("--rule") } },
+      rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, rightOffset: 2, minBarSpacing: 0.01 },
+      crosshair: { mode: 0 }, localization: { locale: "ja-JP", dateFormat: "yyyy/MM/dd" }
+    };
+  }
+
+  Promise.all(["prices.json", "runs.json", "nightday.json"].map(function (u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error(u); return r.json(); }); }))
+    .then(function (res) { main(res[0], res[1]); nightDay(res[2]); })
+    .catch(function () { fail("main-msg", "データを読み込めませんでした。"); fail("nd-msg", "データを読み込めませんでした。"); });
+
+  /* ================= 図1: 売りと買い戻しのタイミング ================= */
+  function main(P, RUNS) {
+    $("main-msg").hidden = true;
+    var byTk = {};
+    P.forEach(function (r) { (byTk[r[0]] = byTk[r[0]] || []).push({ time: r[1], open: r[2], high: r[3], low: r[4], close: r[5], f: r[6] }); });
+    Object.keys(byTk).forEach(function (tk) {
+      var a = byTk[tk], s20 = 0, s50 = 0;
+      a.forEach(function (d, i) {
+        s20 += d.close; s50 += d.close;
+        if (i >= 20) s20 -= a[i - 20].close;
+        if (i >= 50) s50 -= a[i - 50].close;
+        d.s20 = i >= 19 ? s20 / 20 : null; d.s50 = i >= 49 ? s50 / 50 : null; d.i = i;
+      });
+      a.idx = new Map(a.map(function (d) { return [d.time, d]; }));
+    });
+
+    var chart = LC.createChart($("main-chart"), baseOpts());
+    var shade = chart.addSeries(LC.HistogramSeries, { priceScaleId: "shade", lastValueVisible: false, priceLineVisible: false, base: 0 });
+    chart.priceScale("shade").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+    var candle = chart.addSeries(LC.CandlestickSeries, { priceLineVisible: false, lastValueVisible: false });
+    var l50 = chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    var l20 = chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    var marks = LC.createSeriesMarkers(candle, []);
+    var priceLine = null, tk = "8306.T", runs = [], cur = 0, range = null;
+    var yenFmt = { type: "price", precision: 0, minMove: 1 };
+    candle.applyOptions({ priceFormat: yenFmt }); l20.applyOptions({ priceFormat: yenFmt }); l50.applyOptions({ priceFormat: yenFmt });
+
+    function theme() {
+      chart.applyOptions(baseOpts());
+      shade.applyOptions({ color: css("--band") });
+      candle.applyOptions({ upColor: css("--candle-up"), downColor: css("--candle-down"), borderUpColor: css("--ink"), borderDownColor: css("--candle-down"), wickUpColor: css("--ink"), wickDownColor: css("--candle-down") });
+      l20.applyOptions({ color: css("--blue") }); l50.applyOptions({ color: css("--orange") });
+    }
+
+    function setTicker(next, keepExit) {
+      tk = next;
+      var a = byTk[tk];
+      candle.setData(a.map(function (d) { return { time: d.time, open: d.open, high: d.high, low: d.low, close: d.close }; }));
+      shade.setData(a.filter(function (d) { return d.f; }).map(function (d) { return { time: d.time, value: 1 }; }));
+      l20.setData(a.filter(function (d) { return d.s20 != null; }).map(function (d) { return { time: d.time, value: d.s20 }; }));
+      l50.setData(a.filter(function (d) { return d.s50 != null; }).map(function (d) { return { time: d.time, value: d.s50 }; }));
+      document.querySelectorAll("[data-tk]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.tk === tk)); });
+      fillRuns(keepExit);
+    }
+
+    function fillRuns(keepExit) {
+      var longOnly = $("run-long").checked;
+      runs = RUNS.filter(function (r) { return r.t === tk && (!longOnly || r.n >= 5); });
+      $("run-select").innerHTML = runs.map(function (r, i) {
+        return '<option value="' + i + '">' + jdate(r.s) + " → " + jdate(r.x) + "・" + r.n + "日・平均 " + pct(r.ms) + "</option>";
+      }).join("");
+      var i = keepExit ? runs.findIndex(function (r) { return r.x >= keepExit; }) : -1;
+      select(i >= 0 ? i : runs.length - 1);
+    }
+
+    function select(i) {
+      if (!runs.length) return;
+      cur = Math.max(0, Math.min(runs.length - 1, i));
+      $("run-select").value = String(cur);
+      var r = runs[cur], a = byTk[tk], i0 = a.idx.get(r.s).i, iP = a.idx.get(r.p).i, iX = a.idx.get(r.x).i;
+      var m = [];
+      for (var j = i0; j <= iP; j++) {
+        if (a[j].f) m.push({ time: a[j].time, position: "atPriceMiddle", price: a[j].open, shape: "arrowDown", color: css("--ink"), size: 1, text: j === i0 ? "初日の売り" : "" });
+      }
+      m.push({ time: r.ld, position: "belowBar", shape: "circle", color: css("--ink-3"), size: 0.6, text: "安値" });
+      m.push({ time: r.p, position: "aboveBar", shape: "circle", color: css("--blue"), size: 0.6, text: "戻った日" });
+      m.push({ time: r.x, position: "atPriceMiddle", price: r.oout, shape: "arrowUp", color: css("--accent"), size: 2 });
+      m.sort(function (x, y) { return x.time < y.time ? -1 : x.time > y.time ? 1 : 0; });
+      marks.setMarkers(m);
+      if (priceLine) candle.removePriceLine(priceLine);
+      priceLine = candle.createPriceLine({ price: r.oout, color: css("--accent"), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "買い戻し値" });
+      var pad = Math.max(18, Math.round((iX - i0) * 0.6));
+      range = { from: i0 - pad, to: iX + Math.max(10, Math.round(pad * 0.6)) };
+      applyRange();
+
+      var WHY = { c20: "終値が20日線（" + yen(r.s20) + "）の上に戻った", c50: "終値が50日線（" + yen(r.s50) + "）の上に戻った", s20: "20日線が上向きに変わった", s50: "50日線が上向きに変わった" };
+      var why = r.why.map(function (k) { return WHY[k]; }).join("、");
+      var paper = (1 - r.lc / r.oin) * 100, rebound = (r.oout / r.lc - 1) * 100;
+      $("run-timeline").innerHTML =
+        '<div><span class="k">初日の売り</span><span class="d">' + jdate(r.s) + ' 寄り</span><span class="v">' + yen(r.oin) + '</span><span class="n">判定が出た最初の朝</span></div>' +
+        '<div><span class="k">いちばん安い終値</span><span class="d">' + jdate(r.ld) + ' 引け</span><span class="v">' + yen(r.lc) + '</span><span class="n">初日の売りから見て <span class="num ' + cls(paper) + '">' + pct(paper) + "</span></span></div>" +
+        '<div><span class="k">判定が消えた日</span><span class="d">' + jdate(r.p) + ' 引け</span><span class="v">' + yen(r.cp) + '</span><span class="n">' + why + "</span></div>" +
+        '<div><span class="k">買い戻し</span><span class="d">' + jdate(r.x) + ' 寄り</span><span class="v" style="color:var(--accent)">' + yen(r.oout) + '</span><span class="n">安値から <span class="num">' + pct(rebound) + "</span> 戻った後</span></div>";
+      $("run-verdict").innerHTML = "初日の売りは <strong class=\"num " + cls(r.fs) + "\">" + pct(r.fs) + "</strong>。この区間の朝に毎回売った " + r.n + " 回では、勝ちが " + r.w + " 回、平均 <strong class=\"num " + cls(r.ms) + "\">" + pct(r.ms) + "</strong> でした（費用を引く前）。";
+    }
+
+    /* 区間を選んだら、その区間が画面に収まる位置へ寄せる。図の幅がまだ0のときは、幅が付いた時点でやり直す。 */
+    function applyRange() {
+      if (!range) return;
+      requestAnimationFrame(function () { try { chart.timeScale().setVisibleLogicalRange(range); } catch (e) {} });
+    }
+    var lastW = 0;
+    new ResizeObserver(function (es) { var w = es[0].contentRect.width; if (lastW === 0 && w > 0) applyRange(); lastW = w; }).observe($("main-chart"));
+
+    function readout(d) {
+      if (!d) { $("main-readout").textContent = ""; return; }
+      $("main-readout").textContent = jdate(d.time) + "　始 " + Math.round(d.open).toLocaleString() + "　高 " + Math.round(d.high).toLocaleString() + "　安 " + Math.round(d.low).toLocaleString() + "　終 " + Math.round(d.close).toLocaleString() +
+        (d.s20 != null ? "　20日線 " + Math.round(d.s20).toLocaleString() : "") + (d.s50 != null ? "　50日線 " + Math.round(d.s50).toLocaleString() : "") + "　判定 " + (d.f ? "下落局面" : "なし");
+    }
+    chart.subscribeCrosshairMove(function (p) { var d = p && p.time ? byTk[tk].idx.get(tkey(p.time)) : null; readout(d || byTk[tk].idx.get(runs[cur] ? runs[cur].x : "")); });
+
+    document.querySelectorAll("[data-tk]").forEach(function (b) { b.addEventListener("click", function () { setTicker(b.dataset.tk, runs[cur] ? runs[cur].x : null); }); });
+    $("run-prev").addEventListener("click", function () { select(cur - 1); });
+    $("run-next").addEventListener("click", function () { select(cur + 1); });
+    $("run-select").addEventListener("change", function (e) { select(+e.target.value); });
+    $("run-long").addEventListener("change", function () { fillRuns(runs[cur] ? runs[cur].x : null); });
+
+    theme();
+    setTicker("8306.T", "2024-01-05");
+    readout(byTk[tk].idx.get(runs[cur].x));
+    onTheme(function () { theme(); select(cur); });
+  }
+
+  /* ================= 図2: 夜間と日中の累積 ================= */
+  function nightDay(ND) {
+    $("nd-msg").hidden = true;
+    var chart = LC.createChart($("nd-chart"), baseOpts());
+    var fmt = { type: "custom", minMove: 0.01, formatter: function (v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(0) + "%"; } };
+    var mk = function () { return chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: fmt }); };
+    var sCC = mk(), sID = mk(), sON = mk(), mode = "all";
+    var NAMES = [["夜間だけ売り持ち", "--blue", 1], ["日中だけ売り持ち", "--orange", 2], ["両方（売りっぱなし）", "--ink", 3]];
+    function draw() {
+      var o = mode === "all" ? 0 : 3;
+      sON.setData(ND.map(function (r) { return { time: r[0], value: r[1 + o] }; }));
+      sID.setData(ND.map(function (r) { return { time: r[0], value: r[2 + o] }; }));
+      sCC.setData(ND.map(function (r) { return { time: r[0], value: r[3 + o] }; }));
+      fit();
+      var last = ND[ND.length - 1];
+      $("nd-legend").innerHTML = NAMES.map(function (n) {
+        return '<span class="key"><span class="sw" style="background:var(' + n[1] + ')"></span>' + n[0] + ' <span class="num">' + pct(last[n[2] + o], 0) + "</span></span>";
+      }).join("");
+      document.querySelectorAll("[data-mode]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.mode === mode)); });
+    }
+    function fit() { requestAnimationFrame(function () { try { chart.timeScale().fitContent(); } catch (e) {} }); }
+    var lastW = 0;
+    new ResizeObserver(function (es) { var w = es[0].contentRect.width; if (lastW === 0 && w > 0) fit(); lastW = w; }).observe($("nd-chart"));
+    function theme() {
+      chart.applyOptions(baseOpts());
+      sON.applyOptions({ color: css("--blue") }); sID.applyOptions({ color: css("--orange") }); sCC.applyOptions({ color: css("--ink") });
+    }
+    document.querySelectorAll("[data-mode]").forEach(function (b) { b.addEventListener("click", function () { mode = b.dataset.mode; draw(); }); });
+    theme(); draw(); onTheme(theme);
+  }
+
+  /* 表示テーマが変わったら図の色を塗り直す */
+  var themeFns = [];
+  function onTheme(fn) { themeFns.push(fn); }
+  function fire() { themeFns.forEach(function (f) { try { f(); } catch (e) {} }); }
+  try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fire); } catch (e) {}
+  new MutationObserver(fire).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+})();
+</script>
