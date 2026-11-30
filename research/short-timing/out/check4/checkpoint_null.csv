@@ -1,0 +1,2 @@
+universe,target,M,n_crash,n_subsets,obs_min_fa,p_min_fa,obs_max_auc,p_max_auc
+D1,crash20,58,2,1653,15,0.8626739261947973,0.8214285714285714,0.8209316394434362
