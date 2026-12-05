@@ -56,6 +56,7 @@ export const PANEL_IDS_GOLDEN: readonly string[] = [
   "ohlc-close-position",
   "ohlc-true-range",
   "ohlc-mfemae",
+  "ohlc-open-reach",
   "ohlc-tpsl",
   "sa-ohlc-gap",
   "ohlc-gap-class",

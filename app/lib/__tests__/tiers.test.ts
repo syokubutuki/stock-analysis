@@ -120,7 +120,8 @@ describe("isPanelFree() の判定結果そのもの（黄金値）", () => {
       // cond-surge-pullback も同カテゴリに追加。既存パネルの料金区分は変更なし。
       // 2026-10-21: causal-cross-asset を追加（causal 節なので既定どおり有料）。無料側は 86 件のまま。
       // 2026-10-23: regime-derisk を追加（regime 節なので既定どおり有料）。無料側は 86 件のまま。
-      { free: 86, paid: 172, total: 258 },
+      // 2026-12-02: ohlc-open-reach を追加（ohlc 節＝カテゴリで無料）。無料→有料の移動は無く、無料側が 87 件に増えただけ。
+      { free: 87, paid: 172, total: 259 },
     );
   });
 
@@ -137,7 +138,7 @@ describe("isPanelFree() の判定結果そのもの（黄金値）", () => {
     assert.deepEqual(counts, {
       individual: 8,
       "series-segment": 8,
-      category: 70,
+      category: 71, // 2026-12-02: ohlc-open-reach で +1
       paid: 172,
     });
   });
@@ -150,7 +151,7 @@ describe("isPanelFree() の判定結果そのもの（黄金値）", () => {
     assert.deepEqual(bySection, {
       basic: 21,
       technical: 7,
-      ohlc: 17,
+      ohlc: 18, // 2026-12-02: ohlc-open-reach で +1
       risk: 13,
       transform: 4,
       distribution: 16,

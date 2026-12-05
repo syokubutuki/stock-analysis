@@ -346,6 +346,7 @@ export const SECTIONS: SectionDef[] = [
           definePanel({ id: "ohlc-close-position", title: "Close Position分析（引け方分析）", input: "filtered", closeOnly: "unavailable", height: 280, load: () => import("../components/analysis/ClosePositionChart") }),
           definePanel({ id: "ohlc-true-range", title: "True Range分解", input: "filtered", closeOnly: "unavailable", height: 300, load: () => import("../components/analysis/TrueRangeDecompChart") }),
           definePanel({ id: "ohlc-mfemae", title: "MFE/MAE 分析（含み益・含み損の到達分布）", input: "all+period", closeOnly: "unavailable", height: 400, load: () => import("../components/analysis/MFEMAEChart") }),
+          definePanel({ id: "ohlc-open-reach", title: "寄りからの到達割合（+x%/−x% に届いた日の割合）", input: "all+period", closeOnly: "unavailable", height: 900, load: () => import("../components/analysis/OpenReachChart") }),
           definePanel({ id: "ohlc-tpsl", title: "最適 TP/SL（保有期間別 MFE/MAE）", input: "filtered", closeOnly: "unavailable", height: 400, load: () => import("../components/analysis/TpSlOptimizerChart") }),
         ],
       },
